@@ -245,11 +245,8 @@ extension NomicBert {
         }
 
         public func callAsFunction(_ hiddenStates: MLTensor) -> MLTensor {
-            let x = gateUp(hiddenStates)
-            let splitDim = x.shape[x.rank - 1] / 2
-            let gate = x[0..., 0..., ..<splitDim]
-            let up = x[0..., 0..., splitDim...]
-            return down(silu(gate) * up)
+            let parts = gateUp(hiddenStates).split(count: 2, alongAxis: -1)
+            return down(silu(parts[0]) * parts[1])
         }
     }
 }
@@ -339,13 +336,9 @@ extension NomicBert {
                 } else {
                     nil
                 }
-            for layer in layers {
-                hiddenStates = layer(
-                    hiddenStates,
-                    attentionMask: mask
-                )
+            return applyLayers(layers, to: hiddenStates) { layer, input in
+                layer(input, attentionMask: mask)
             }
-            return hiddenStates
         }
     }
 }
@@ -386,28 +379,14 @@ extension NomicBert {
         ) throws -> MLTensor {
             let options = options ?? defaultEncodeOptions
             return try withMLTensorComputePolicy(options.computePolicy) {
-                let batchTokenizeResult = try tokenizer.tokenizeTextsPaddingToLongest(
+                let batch = try tokenizer.tokenizeTextsPaddingToLongest(
                     texts,
                     padTokenId: options.padTokenId ?? 0,
                     maxLength: options.maxLength
                 )
-                let inputIds = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.tokens
-                )
-                let attentionMask = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.attentionMask
-                )
-                let result = model(
-                    inputIds: inputIds,
-                    attentionMask: attentionMask
-                )
-                return processResult(
-                    result,
-                    with: options.postProcess,
-                    attentionMask: attentionMask
-                )
+                return batch.encode(postProcess: options.postProcess) { ids, mask in
+                    model(inputIds: ids, attentionMask: mask)
+                }
             }
         }
     }

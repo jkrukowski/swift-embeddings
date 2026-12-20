@@ -89,7 +89,7 @@ extension Bert {
             )
         )
 
-        let wordEmbeddings = try MLTensorUtils.embedding(
+        let wordEmbeddings = try vocabularyEmbedding(
             weight: safetensors.mlTensor(
                 forKey: loadConfig.modelConfig.weightKeyTransform(
                     "embeddings.word_embeddings.weight"

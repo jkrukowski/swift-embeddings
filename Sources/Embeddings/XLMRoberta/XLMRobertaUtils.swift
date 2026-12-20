@@ -66,11 +66,8 @@ extension XLMRoberta {
             .addedTokens?
             .array()?
             .compactMap { $0.dictionary() }
-        guard let addedTokens else {
-            return [:]
-        }
         var result = [String: Int]()
-        for addedToken in addedTokens {
+        for addedToken in addedTokens ?? [] {
             if let content = addedToken["content"]?.string(), let id = addedToken["id"]?.integer() {
                 result[content] = id
             }
@@ -101,7 +98,7 @@ extension XLMRoberta {
         loadConfig: LoadConfig = LoadConfig()
     ) throws -> XLMRoberta.Model {
         let safetensors = try Safetensors.read(at: weightsUrl)
-        let wordEmbeddings = try MLTensorUtils.embedding(
+        let wordEmbeddings = try vocabularyEmbedding(
             weight: safetensors.mlTensor(
                 forKey: loadConfig.modelConfig.weightKeyTransform(
                     "embeddings.word_embeddings.weight"

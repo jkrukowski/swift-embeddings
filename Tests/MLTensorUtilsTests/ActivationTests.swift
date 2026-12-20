@@ -63,6 +63,18 @@ import TestingUtils
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+@Test(arguments: [4096, 262_145])
+func geluMatchesErrorFunctionAcrossTensorSizes(_ count: Int) async {
+    let x = MLTensor((0..<count).map { Float($0 % 4096 - 2048) / 512 })
+    let (result, reference) = withMLTensorComputePolicy(.cpuAndGPU) {
+        (gelu(x), x * (1 + erf(x / sqrt(2 as Float))) / 2)
+    }
+    let values = await result.scalars(of: Float.self)
+    let expected = await reference.scalars(of: Float.self)
+    #expect(allClose(values, expected, absoluteTolerance: 1e-6))
+}
+
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 @Test func geluApproximationFast() async {
     let input1 = MLTensor(shape: [1], scalars: [0], scalarType: Float.self)
     let result1 = await gelu(input1, approximation: .fast).shapedArray(of: Float.self).scalars

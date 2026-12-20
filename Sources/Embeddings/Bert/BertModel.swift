@@ -61,7 +61,7 @@ extension Bert {
         }
 
         public func callAsFunction(_ hiddenStates: MLTensor) -> MLTensor {
-            let firstTokenTensor = hiddenStates[0..., 0]
+            let firstTokenTensor = token(at: 0, in: hiddenStates)
             let pooledOutput = dense(firstTokenTensor)
             return pooledOutput.tanh()
         }
@@ -208,33 +208,19 @@ extension Bert {
             self.allHeadSize = allHeadSize
         }
 
-        private func transposeForScores(_ x: MLTensor) -> MLTensor {
-            let newShape = x.shape.dropLast() + [numAttentionHeads, attentionHeadSize]
-            return x.reshaped(to: Array(newShape)).transposed(permutation: 0, 2, 1, 3)
-        }
-
         public func callAsFunction(
             hiddenStates: MLTensor,
             attentionMask: MLTensor?
         ) -> MLTensor {
-            let mixedQueryLayer = query(hiddenStates)
-            let mixedKeyLayer = key(hiddenStates)
-            let mixedValueLayer = value(hiddenStates)
-
-            let queryLayer = transposeForScores(mixedQueryLayer)
-            let keyLayer = transposeForScores(mixedKeyLayer)
-            let valueLayer = transposeForScores(mixedValueLayer)
-
-            var attentionScores = queryLayer.matmul(keyLayer.transposed(permutation: 0, 1, 3, 2))
-            attentionScores = attentionScores / sqrt(Float(attentionHeadSize))
-            if let attentionMask {
-                attentionScores = attentionScores + attentionMask
-            }
-            let attentionProbs = attentionScores.softmax(alongAxis: -1)
-            var contextLayer = attentionProbs.matmul(valueLayer)
-            contextLayer = contextLayer.transposed(permutation: [0, 2, 1, 3])
-            let newContextLayerShape = contextLayer.shape.dropLast(2) + [allHeadSize]
-            return contextLayer.reshaped(to: Array(newContextLayerShape))
+            bertSelfAttention(
+                query: query(hiddenStates),
+                key: key(hiddenStates),
+                value: value(hiddenStates),
+                attentionMask: attentionMask,
+                numAttentionHeads: numAttentionHeads,
+                attentionHeadSize: attentionHeadSize,
+                allHeadSize: allHeadSize
+            )
         }
     }
 }
@@ -318,14 +304,9 @@ extension Bert {
             hiddenStates: MLTensor,
             attentionMask: MLTensor?
         ) -> MLTensor {
-            var hiddenStates = hiddenStates
-            for layer in layers {
-                hiddenStates = layer(
-                    hiddenStates: hiddenStates,
-                    attentionMask: attentionMask
-                )
+            applyLayers(layers, to: hiddenStates) { layer, input in
+                layer(hiddenStates: input, attentionMask: attentionMask)
             }
-            return hiddenStates
         }
     }
 }
@@ -352,6 +333,20 @@ extension Bert {
             tokenTypeIds: MLTensor? = nil,
             attentionMask: MLTensor? = nil
         ) -> (sequenceOutput: MLTensor, pooledOutput: MLTensor) {
+            let output = sequenceOutput(
+                inputIds: inputIds,
+                tokenTypeIds: tokenTypeIds,
+                attentionMask: attentionMask
+            )
+            return (output, pooler(output))
+        }
+
+        // Bundle pooling uses the sequence directly, even for the CLS option.
+        func sequenceOutput(
+            inputIds: MLTensor,
+            tokenTypeIds: MLTensor? = nil,
+            attentionMask: MLTensor? = nil
+        ) -> MLTensor {
             let embeddingOutput = embeddings(inputIds: inputIds, tokenTypeIds: tokenTypeIds)
             let mask: MLTensor? =
                 if let attentionMask {
@@ -359,9 +354,7 @@ extension Bert {
                 } else {
                     nil
                 }
-            let encoderOutput = encoder(hiddenStates: embeddingOutput, attentionMask: mask)
-            let pooledOutput = pooler(encoderOutput)
-            return (encoderOutput, pooledOutput)
+            return encoder(hiddenStates: embeddingOutput, attentionMask: mask)
         }
     }
 }
@@ -391,8 +384,8 @@ extension Bert {
             return try withMLTensorComputePolicy(options.computePolicy) {
                 let tokens = try tokenizer.tokenizeText(text, maxLength: options.maxLength)
                 let inputIds = MLTensor(shape: [1, tokens.count], scalars: tokens)
-                let result = model(inputIds: inputIds)
-                return processResult(result.sequenceOutput, with: options.postProcess)
+                let result = model.sequenceOutput(inputIds: inputIds)
+                return processResult(result, with: options.postProcess)
             }
         }
 
@@ -402,28 +395,14 @@ extension Bert {
         ) throws -> MLTensor {
             let options = options ?? defaultEncodeOptions
             return try withMLTensorComputePolicy(options.computePolicy) {
-                let batchTokenizeResult = try tokenizer.tokenizeTextsPaddingToLongest(
+                let batch = try tokenizer.tokenizeTextsPaddingToLongest(
                     texts,
                     padTokenId: options.padTokenId ?? 0,
                     maxLength: options.maxLength
                 )
-                let inputIds = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.tokens
-                )
-                let attentionMask = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.attentionMask
-                )
-                let result = model(
-                    inputIds: inputIds,
-                    attentionMask: attentionMask
-                )
-                return processResult(
-                    result.sequenceOutput,
-                    with: options.postProcess,
-                    attentionMask: attentionMask
-                )
+                return batch.encode(postProcess: options.postProcess) { ids, mask in
+                    model.sequenceOutput(inputIds: ids, attentionMask: mask)
+                }
             }
         }
     }

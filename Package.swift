@@ -32,7 +32,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/huggingface/swift-transformers.git",
-            from: "1.3.3"
+            from: "1.4.0"
         ),
         // Required for watchOS/tvOS compilation in swift-transformers' transitive dependency.
         .package(
@@ -41,7 +41,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/jkrukowski/swift-safetensors.git",
-            from: "0.0.7"
+            from: "0.1.1"
         ),
         .package(
             url: "https://github.com/apple/swift-argument-parser.git",

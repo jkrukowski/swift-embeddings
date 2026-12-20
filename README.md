@@ -37,7 +37,7 @@ Some of the supported models on `Hugging Face`:
 NOTE: `answerdotai/ModernBERT-base` is supported but weights must be prefixed with `model.`
 
 ```swift
-let modelBundle = try await Bert.loadModelBundle(
+let modelBundle = try await ModernBert.loadModelBundle(
     from: "answerdotai/ModernBERT-base",
     loadConfig: .addWeightKeyPrefix("model.")
 )
@@ -97,8 +97,9 @@ let modelBundle = try await Qwen3.loadModelBundle(
 let encoded = try modelBundle.encode("The cat is black")
 ```
 
-NOTE: The original Qwen3 checkpoints (e.g. [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B))
-are stored in `BF16`, which `MLTensor` cannot represent. Use a `Float32` conversion of the weights.
+The original [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
+checkpoint uses `BF16`, which `MLTensor` cannot represent. Use weights converted
+to `Float16` or `Float32`.
 
 ### CLIP (Contrastive Language–Image Pre-training)
 
@@ -111,9 +112,12 @@ Some of the supported models on `Hugging Face`:
 
 ### Word2Vec
 
-NOTE: it's a word embedding model. It loads and keeps the whole model in memory.
-For the more memory efficient solution, you might want to use [SQLiteVec](https://github.com/jkrukowski/SQLiteVec).
-Some of the supported models on `Hugging Face`:
+Word2Vec reads the text file one row at a time and keeps the vocabulary and
+vector matrix in memory. The first call to `mostSimilar` caches one norm per
+word for later searches. For disk-backed storage, see
+[SQLiteVec](https://github.com/jkrukowski/SQLiteVec).
+
+Supported models on Hugging Face include
 
 - [jkrukowski/glove-twitter-25](https://huggingface.co/jkrukowski/glove-twitter-25)
 - [jkrukowski/glove-twitter-50](https://huggingface.co/jkrukowski/glove-twitter-50)
@@ -194,11 +198,15 @@ let texts = [
 let modelBundle = try await Bert.loadModelBundle(
     from: "sentence-transformers/all-MiniLM-L6-v2"
 )
-let encoded = try modelBundle.batchEncode(texts)
+let encoded = try modelBundle.batchEncode(texts).cast(to: Float.self)
 let distance = cosineDistance(encoded, encoded)
-let result = await distance.cast(to: Float.self).shapedArray(of: Float.self).scalars
+let result = await distance.shapedArray(of: Float.self).scalars
 print(result)
 ```
+
+Transformer bundles pad each batch to its longest input and encode it in a
+single pass. Grouping similarly sized texts can reduce peak memory. With
+`postProcess = nil`, the result keeps all token positions, including padding.
 
 ### Encode Options
 
@@ -239,6 +247,14 @@ let encoded = try modelBundle.encode("The cat is black", options: options)
 - `nil` — return the raw token-level output without pooling.
 
 (`normalize: true` L2-normalizes the pooled embedding.)
+
+Both `encode` and `batchEncode` return `Float16` tensors for `Float16` weights
+and `Float32` tensors for `Float32` weights. This applies to raw token output
+and all pooling options, including normalization.
+Reductions such as mean pooling and normalization use `Float32` internally
+to avoid overflow.
+To read either type as Swift `Float` values, use
+`await encoded.cast(to: Float.self).shapedArray(of: Float.self).scalars`.
 
 When not derived from a `sentence-transformers` config, pooling defaults match each model's
 convention (`.clsTokenPool(normalize: false)` for `Bert` / `Roberta` / `XLMRoberta`,
@@ -298,10 +314,13 @@ Run the unit tests with:
 swift test
 ```
 
-The accuracy tests compare the `Swift` output against a `Python`/`transformers` reference.
-They are skipped unless `UV_PATH` points at a [`uv`](https://github.com/astral-sh/uv) binary
-(used to run the reference script). Run them with `--no-parallel`, since running multiple
-model forward passes concurrently can crash the underlying `MLTensor`/`BNNS` matmul:
+The model accuracy tests compare Swift output against a Python reference. They are
+skipped unless `UV_PATH` points at a [`uv`](https://github.com/astral-sh/uv) binary.
+`uv` installs the versions pinned in [generate.py](Tests/AccuracyTests/Scripts/generate.py).
+Nomic relies on `get_extended_attention_mask` from Transformers 4.x.
+
+Run the tests with `--no-parallel` because concurrent model forward passes can
+crash the underlying `MLTensor`/`BNNS` matrix multiplication.
 
 ```bash
 PYTORCH_ENABLE_MPS_FALLBACK=1 UV_PATH=$(which uv) CI_DISABLE_NETWORK_MONITOR=1 \
@@ -315,17 +334,27 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 UV_PATH=$(which uv) CI_DISABLE_NETWORK_MONITOR=1 \
 
 ## Benchmarks
 
-The [`Benchmarks`](Benchmarks) package, built with [package-benchmark](https://github.com/ordo-one/package-benchmark), measures the encode performance of each model architecture. Run all benchmarks with:
+The [benchmark package](Benchmarks/README.md) measures model loading, encoding
+latency and peak memory on macOS 15 or later with Swift 6.1 or later.
+From the repository root, list the cases or run the six that need no model
+downloads.
+
+```bash
+swift package --package-path Benchmarks benchmark list
+swift package --package-path Benchmarks --disable-sandbox benchmark \
+  --filter '.*(RoPE|SDPA|synthetic).*' --time-units microseconds
+```
+
+The full suite uses nine checkpoints (about 6 GB of weights). By default,
+setup fetches them from Hugging Face. To use local files, set `MODEL_PATH`
+to the directory containing `models/<organization>/<model>/`.
 
 ```bash
 swift package --package-path Benchmarks --disable-sandbox benchmark
 ```
 
-`--disable-sandbox` is required because each benchmark downloads its model in `setup` (cached after the first run). To list the available benchmarks:
-
-```bash
-swift package --package-path Benchmarks benchmark list
-```
+See the [Apple M1 results](Benchmarks/README.md#release-results-on-apple-m1)
+and [commands for individual models](Benchmarks/README.md#running).
 
 ## Code Formatting
 

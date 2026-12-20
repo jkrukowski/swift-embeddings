@@ -56,7 +56,7 @@ extension Clip {
     ) throws -> Clip.TextModel {
         let safetensors = try Safetensors.read(at: weightsUrl)
         let embeddings = try Clip.Embeddings(
-            tokenEmbedding: MLTensorUtils.embedding(
+            tokenEmbedding: vocabularyEmbedding(
                 weight: safetensors.mlTensor(
                     forKey: loadConfig.modelConfig.weightKeyTransform(
                         "text_model.embeddings.token_embedding.weight"

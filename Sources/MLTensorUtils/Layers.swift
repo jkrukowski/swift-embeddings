@@ -32,33 +32,33 @@ public func linear(weight: MLTensor, bias: MLTensor? = nil) -> Layer {
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func layerNorm(weight: MLTensor, bias: MLTensor, epsilon: Float) -> Layer {
     { x in
-        let mean = x.mean(alongAxes: -1, keepRank: true)
-        let xshift = x - mean
+        // Compute the variance before rounding back to the activation type.
+        let values = x.cast(to: Float.self)
+        let mean = values.mean(alongAxes: -1, keepRank: true)
+        let xshift = values - mean
         let variance = xshift.squared().mean(alongAxes: -1, keepRank: true)
         let invstd = (variance + epsilon).rsqrt()
         let norm = xshift * invstd
-        return norm * weight + bias
+        return (norm * weight + bias).cast(like: x)
     }
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func rmsNorm(weight: MLTensor, epsilon: Float) -> Layer {
     { x in
-        let variance = x.squared().mean(alongAxes: -1, keepRank: true)
-        let norm = x * (variance + epsilon).rsqrt()
-        return norm * weight
+        let values = x.cast(to: Float.self)
+        let variance = values.squared().mean(alongAxes: -1, keepRank: true)
+        let norm = values * (variance + epsilon).rsqrt()
+        return norm.cast(like: x) * weight
     }
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func roPE(dims: Int, base: Int = 10_000) -> Layer {
     { x in
-        let shape = x.shape
-        let x = x.reshaped(to: [-1, shape[shape.count - 2], shape[shape.count - 1]])
-        let N = x.shape[1]
-        let (costheta, sintheta) = createCosSinTheta(N: N, D: dims, base: Float(base))
-        let rope = computeRoPE(costheta: costheta, sintheta: sintheta, x: x, dims: dims)
-        return rope.reshaped(to: shape)
+        let length = x.shape[x.rank - 2]
+        let (cos, sin) = createCosSinTheta(length: length, dims: dims, base: Float(base))
+        return computeRoPE(costheta: cos, sintheta: sin, x: x, dims: dims)
     }
 }
 
@@ -69,27 +69,32 @@ func computeRoPE(
     x: MLTensor,
     dims: Int
 ) -> MLTensor {
-    let x1 = x[..., 0..<(dims / 2)]
-    let x2 = x[..., (dims / 2)..<dims]
-    let rx1 = x1 * costheta - x2 * sintheta
-    let rx2 = x1 * sintheta + x2 * costheta
-    if dims < x.shape[x.shape.count - 1] {
-        return MLTensor(concatenating: [rx1, rx2, x[..., dims...]], alongAxis: -1)
-    } else {
-        return MLTensor(concatenating: [rx1, rx2], alongAxis: -1)
-    }
+    // Split both rotary halves in one operation. Some models leave a
+    // suffix of each attention head unrotated.
+    let half = dims / 2
+    let tail = x.shape[x.rank - 1] - dims
+    let parts =
+        tail == 0
+        ? x.split(count: 2, alongAxis: -1)
+        : x.split(sizes: [half, half, tail], alongAxis: -1)
+    let cos = costheta.cast(like: x)
+    let sin = sintheta.cast(like: x)
+    let rx1 = parts[0] * cos - parts[1] * sin
+    let rx2 = parts[0] * sin + parts[1] * cos
+    let rotated = tail == 0 ? [rx1, rx2] : [rx1, rx2, parts[2]]
+    return MLTensor(concatenating: rotated, alongAxis: -1)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 func createCosSinTheta(
-    N: Int,
-    D: Int,
+    length: Int,
+    dims: Int,
     offset: Int = 0,
     base: Float = 10_000
 ) -> (cos: MLTensor, sin: MLTensor) {
-    let D = Float(D / 2)
-    let positions = MLTensor(rangeFrom: Float(offset), to: Float(N), by: 1)
-    let freqs = (-MLTensor(rangeFrom: Float(0), to: D, by: 1) * (log(base) / D)).exp()
+    let half = Float(dims / 2)
+    let positions = MLTensor(rangeFrom: Float(offset), to: Float(length), by: 1)
+    let freqs = (-MLTensor(rangeFrom: Float(0), to: half, by: 1) * (log(base) / half)).exp()
     let theta = positions.reshaped(to: [-1, 1]) * freqs.reshaped(to: [1, -1])
     return (theta.cos(), theta.sin())
 }

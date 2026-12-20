@@ -107,7 +107,9 @@ extension Clip {
             x: MLTensor
         ) -> MLTensor {
             let embeddings = tokenEmbedding(x)
-            return embeddings + positionEmbeddingWeight[0..<x.shape[1]]
+            let positions = MLTensor(0..<Int32(x.shape[1]))
+            return embeddings
+                + positionEmbeddingWeight.gathering(atIndices: positions, alongAxis: 0)
         }
     }
 }
@@ -166,12 +168,15 @@ extension Clip {
             var queries = qProj(queries)
             var keys = kProj(keys)
             var values = vProj(values)
-            let B = queries.shape[0]
-            let L = queries.shape[1]
-            let S = keys.shape[1]
-            queries = queries.reshaped(to: [B, L, numHeads, -1]).transposed(permutation: 0, 2, 1, 3)
-            keys = keys.reshaped(to: [B, S, numHeads, -1]).transposed(permutation: 0, 2, 3, 1)
-            values = values.reshaped(to: [B, S, numHeads, -1]).transposed(permutation: 0, 2, 1, 3)
+            let batchSize = queries.shape[0]
+            let queryLength = queries.shape[1]
+            let keyLength = keys.shape[1]
+            queries = queries.reshaped(to: [batchSize, queryLength, numHeads, -1])
+                .transposed(permutation: 0, 2, 1, 3)
+            keys = keys.reshaped(to: [batchSize, keyLength, numHeads, -1])
+                .transposed(permutation: 0, 2, 3, 1)
+            values = values.reshaped(to: [batchSize, keyLength, numHeads, -1])
+                .transposed(permutation: 0, 2, 1, 3)
             let scale = sqrt(1.0 / Float(queries.shape.last!))
             var scores = (queries * scale).matmul(keys)
             if let mask = mask {
@@ -180,7 +185,7 @@ extension Clip {
             scores = scores.softmax(alongAxis: -1)
             let valuesHat = scores.matmul(values)
                 .transposed(permutation: 0, 2, 1, 3)
-                .reshaped(to: [B, L, -1])
+                .reshaped(to: [batchSize, queryLength, -1])
             return outProj(valuesHat)
         }
     }
@@ -233,11 +238,9 @@ extension Clip {
             x: MLTensor,
             mask: MLTensor? = nil
         ) -> MLTensor {
-            var x = x
-            for layer in layers {
-                x = layer(x: x, mask: mask)
+            applyLayers(layers, to: x) { layer, input in
+                layer(x: input, mask: mask)
             }
-            return x
         }
     }
 }
@@ -265,10 +268,10 @@ extension Clip {
         public func callAsFunction(
             inputIds: MLTensor
         ) -> (lastHiddenState: MLTensor, poolerOutput: MLTensor) {
-            let N = Int32(inputIds.shape[1])
+            let sequenceLength = Int32(inputIds.shape[1])
             let eotTokens = inputIds.argmax(alongAxis: -1)
             var x = embeddings(x: inputIds)
-            let mask = additiveCausalMask(N, scalarType: x.scalarType)
+            let mask = additiveCausalMask(sequenceLength, scalarType: x.scalarType)
             x = encoder(x: x, mask: mask)
             let lastHiddenState = finalLayerNorm(x)
             let poolerOutput = lastHiddenState.gathering(atIndices: eotTokens, alongAxis: 1)
@@ -306,7 +309,7 @@ extension Clip {
                 let inputIds = MLTensor(shape: [1, tokens.count], scalars: tokens)
                 let modelOutput = textModel(inputIds: inputIds)
                 let textEmbeddings = textModel.textProjection(modelOutput.poolerOutput)
-                return textEmbeddings / norm(textEmbeddings, alongAxes: -1, keepRank: true)
+                return normalizeEmbeddings(textEmbeddings)
             }
         }
 
@@ -327,7 +330,7 @@ extension Clip {
                 )
                 let modelOutput = textModel(inputIds: inputIds)
                 let textEmbeddings = textModel.textProjection(modelOutput.poolerOutput)
-                return textEmbeddings / norm(textEmbeddings, alongAxes: -1, keepRank: true)
+                return normalizeEmbeddings(textEmbeddings)
             }
         }
     }

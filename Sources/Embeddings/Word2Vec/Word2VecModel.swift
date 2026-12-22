@@ -42,21 +42,26 @@ extension Word2Vec {
             guard topK > 0, let wordIndex = keyToIndex[word] else {
                 return []
             }
+            // `matmul` accepts only floating-point tensors. Integer embeddings,
+            // which only the public initializer can supply, are cast to Float32.
+            let matrix =
+                embeddings.scalarType is any BinaryInteger.Type
+                ? embeddings.cast(to: Float.self) : embeddings
             // Only similarity searches need norms. Cache one scalar per word
             // across queries without retaining a second embedding matrix.
             let norms = rowNorms.withLock { cached in
                 if let cached { return cached }
-                let result = norm(embeddings, alongAxes: 1) + Float.ulpOfOne
+                let result = norm(matrix, alongAxes: 1) + Float.ulpOfOne
                 cached = result
                 return result
             }
             // cos(a, b) = a·b / (|a| |b|). Divide the dot products instead of
             // the matrix, so no normalized copy of the embeddings is built.
             let index = MLTensor([Int32(wordIndex)])
-            let wordVector = embeddings.gathering(atIndices: index, alongAxis: 0)
+            let wordVector = matrix.gathering(atIndices: index, alongAxis: 0)
                 .squeezingShape(at: 0)
             let wordNorm = norms.gathering(atIndices: index, alongAxis: 0)
-            let similarities = embeddings.matmul(wordVector) / (norms * wordNorm)
+            let similarities = matrix.matmul(wordVector) / (norms * wordNorm)
 
             // +1 to account for the input word. NOTE: using `topK` function results in a hard crash
             let count = min(topK, similarities.shape[0] - 1) + 1

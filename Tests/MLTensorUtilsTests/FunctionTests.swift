@@ -244,3 +244,17 @@ import TestingUtils
     let expectedArray: [Float] = [0.0]
     #expect(allClose(resultArray, expectedArray) == true)
 }
+
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+@Test func integerInputsReturnFloat32() async throws {
+    let normalized = normalizeEmbeddings(MLTensor(shape: [1, 2], scalars: [3, 4] as [Int32]))
+    try #require(normalized.scalarType is Float.Type)
+    #expect(allClose(await normalized.scalars(of: Float.self), [0.6, 0.8]))
+
+    let query = MLTensor(zeros: [1, 1, 1], scalarType: Float.self)
+    let key = MLTensor(zeros: [1, 2, 1], scalarType: Float.self)
+    let value = MLTensor(shape: [1, 2, 1], scalars: [1, 2] as [Int32])
+    let attention = sdpa(query: query, key: key, value: value)
+    try #require(attention.scalarType is Float.Type)
+    #expect(allClose(await attention.scalars(of: Float.self), [1.5]))
+}

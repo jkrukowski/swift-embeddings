@@ -121,4 +121,16 @@ struct Word2VecTests {
         let batchEncodedShapedArray = await batchEncoded.shapedArray(of: Float.self).scalars
         #expect(batchEncodedShapedArray == [0.0, 1.0, 4.0, 5.0, 6.0, 7.0])
     }
+
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+    @Test func mostSimilarWithIntegerEmbeddings() async {
+        let bundle = Word2Vec.ModelBundle(
+            keyToIndex: ["a": 0, "b": 1, "c": 2],
+            indexToKey: [0: "a", 1: "b", 2: "c"],
+            embeddings: MLTensor(shape: [3, 2], scalars: [3, 4, 4, 3, 0, 5] as [Int32])
+        )
+        let result = await bundle.mostSimilar(to: "a", topK: 2)
+        #expect(result.map(\.word) == ["b", "c"])
+        #expect(allClose(result.map(\.score), [0.96, 0.8]))
+    }
 }

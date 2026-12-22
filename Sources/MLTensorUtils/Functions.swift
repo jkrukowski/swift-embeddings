@@ -48,7 +48,16 @@ public func sdpa(
     let scores =
         query.cast(to: Float.self).matmul(keyTransposed.cast(to: Float.self)) * scaleFactor
     let logits = mask.map { scores + $0 } ?? scores
-    return logits.softmax(alongAxis: -1).matmul(value).cast(like: value)
+    return logits.softmax(alongAxis: -1).matmul(value).castLikeFloatingPoint(value)
+}
+
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+extension MLTensor {
+    /// Returns a floating-point result in the type of a floating-point `input`.
+    /// For integer input the result stays as it is, so fractions are not truncated.
+    package func castLikeFloatingPoint(_ input: MLTensor) -> MLTensor {
+        input.scalarType is any BinaryInteger.Type ? self : cast(like: input)
+    }
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
@@ -66,7 +75,7 @@ public func normalizeEmbeddings(
     // Squaring a Float16 value as small as 256 would overflow.
     let values = embeddings.cast(to: Float.self)
     let norm = norm(values, alongAxes: alongAxes, keepRank: keepRank)
-    return (values / pointwiseMax(norm, MLTensor(eps))).cast(like: embeddings)
+    return (values / pointwiseMax(norm, MLTensor(eps))).castLikeFloatingPoint(embeddings)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)

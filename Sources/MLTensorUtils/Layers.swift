@@ -39,7 +39,7 @@ public func layerNorm(weight: MLTensor, bias: MLTensor, epsilon: Float) -> Layer
         let variance = xshift.squared().mean(alongAxes: -1, keepRank: true)
         let invstd = (variance + epsilon).rsqrt()
         let norm = xshift * invstd
-        return (norm * weight + bias).cast(like: x)
+        return (norm * weight + bias).castLikeFloatingPoint(x)
     }
 }
 
@@ -49,7 +49,7 @@ public func rmsNorm(weight: MLTensor, epsilon: Float) -> Layer {
         let values = x.cast(to: Float.self)
         let variance = values.squared().mean(alongAxes: -1, keepRank: true)
         let norm = values * (variance + epsilon).rsqrt()
-        return norm.cast(like: x) * weight
+        return norm.castLikeFloatingPoint(x) * weight
     }
 }
 
@@ -77,11 +77,12 @@ func computeRoPE(
         tail == 0
         ? x.split(count: 2, alongAxis: -1)
         : x.split(sizes: [half, half, tail], alongAxis: -1)
-    let cos = costheta.cast(like: x)
-    let sin = sintheta.cast(like: x)
+    let cos = costheta.castLikeFloatingPoint(x)
+    let sin = sintheta.castLikeFloatingPoint(x)
     let rx1 = parts[0] * cos - parts[1] * sin
     let rx2 = parts[0] * sin + parts[1] * cos
-    let rotated = tail == 0 ? [rx1, rx2] : [rx1, rx2, parts[2]]
+    // Integer input rotates in Float32, so the unrotated suffix must match it.
+    let rotated = tail == 0 ? [rx1, rx2] : [rx1, rx2, parts[2].cast(like: rx1)]
     return MLTensor(concatenating: rotated, alongAxis: -1)
 }
 

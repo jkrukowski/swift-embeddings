@@ -328,8 +328,11 @@ Command line options:
 Run the unit tests with:
 
 ```bash
-swift test
+swift test --no-parallel
 ```
+
+Run them serially. When tests run in parallel, Core ML can crash while it
+compiles several GPU graphs at the same time.
 
 The model accuracy tests compare Swift output against a Python reference. They are
 skipped unless `UV_PATH` points at a [`uv`](https://github.com/astral-sh/uv) binary.

@@ -7,24 +7,6 @@ import XCTest
 @testable import Embeddings
 
 struct BertTests {
-    #if compiler(>=6.2) && os(macOS)
-        @available(macOS 15.0, *)
-        @Test func attentionRequiresFloatingPointValues() async {
-            await #expect(processExitsWith: .failure) {
-                let input = MLTensor(zeros: [1, 1, 1], scalarType: Float.self)
-                _ = bertSelfAttention(
-                    query: input,
-                    key: input,
-                    value: MLTensor(ones: [1, 1, 1], scalarType: Int32.self),
-                    attentionMask: nil,
-                    numAttentionHeads: 1,
-                    attentionHeadSize: 1,
-                    allHeadSize: 1
-                )
-            }
-        }
-    #endif
-
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
     @Test func attentionScalesAfterTheDotProduct() async {
         // Halving this query first can flush it to zero on the GPU.

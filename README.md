@@ -257,10 +257,11 @@ To read either type as Swift `Float` values, use
 `await encoded.cast(to: Float.self).shapedArray(of: Float.self).scalars`.
 `Model2Vec` and `StaticEmbeddings` always return `Float32`, whatever the weight type.
 
-For custom transformer layers, use floating-point tensors for attention queries,
-keys and values, rotary inputs, normalization inputs and parameters, and token
-states passed to pooling. Integer or Boolean tensors in these positions trigger
-a precondition failure. Token IDs and masks keep their existing types.
+When building custom transformer layers, supply `Float16` or `Float32` tensors
+for attention queries, keys and values, rotary inputs, normalization inputs and
+parameters, and token states passed to pooling. Use a floating-point type for
+additive attention masks so they can represent negative penalties. Token IDs
+and tokenizer padding masks keep their existing types.
 
 When not derived from a `sentence-transformers` config, pooling defaults match each model's
 convention (`.clsTokenPool(normalize: false)` for `Bert` / `Roberta` / `XLMRoberta`,

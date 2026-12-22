@@ -64,6 +64,7 @@ func downloadModelFromHub(
     )
 }
 
+/// Pools floating-point token states into a single embedding per input.
 public enum PostProcess: Sendable, Equatable {
     case clsTokenPool(normalize: Bool)
     case meanPool(normalize: Bool)
@@ -241,7 +242,6 @@ func processResult(
     attentionMask: MLTensor? = nil
 ) -> MLTensor {
     guard let postProcess else { return result }
-    preconditionFloatingPoint(result, name: "token states")
     let pooled: MLTensor
     let normalize: Bool
     switch postProcess {

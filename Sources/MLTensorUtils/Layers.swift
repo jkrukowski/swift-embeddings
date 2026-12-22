@@ -29,13 +29,10 @@ public func linear(weight: MLTensor, bias: MLTensor? = nil) -> Layer {
     }
 }
 
-/// Creates a layer normalization function for floating-point tensors.
+/// Creates a layer normalization function. Supply floating-point inputs, weights, and biases.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func layerNorm(weight: MLTensor, bias: MLTensor, epsilon: Float) -> Layer {
-    preconditionFloatingPoint(weight, name: "layerNorm weight")
-    preconditionFloatingPoint(bias, name: "layerNorm bias")
-    return { x in
-        preconditionFloatingPoint(x, name: "layerNorm input")
+    { x in
         // Compute the variance before rounding back to the activation type.
         let values = x.cast(to: Float.self)
         let mean = values.mean(alongAxes: -1, keepRank: true)
@@ -47,12 +44,10 @@ public func layerNorm(weight: MLTensor, bias: MLTensor, epsilon: Float) -> Layer
     }
 }
 
-/// Creates an RMS normalization function for floating-point tensors.
+/// Creates an RMS normalization function. Supply floating-point inputs and weights.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func rmsNorm(weight: MLTensor, epsilon: Float) -> Layer {
-    preconditionFloatingPoint(weight, name: "rmsNorm weight")
-    return { x in
-        preconditionFloatingPoint(x, name: "rmsNorm input")
+    { x in
         let values = x.cast(to: Float.self)
         let variance = values.squared().mean(alongAxes: -1, keepRank: true)
         let norm = values * (variance + epsilon).rsqrt()
@@ -64,7 +59,6 @@ public func rmsNorm(weight: MLTensor, epsilon: Float) -> Layer {
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func roPE(dims: Int, base: Int = 10_000) -> Layer {
     { x in
-        preconditionFloatingPoint(x, name: "roPE input")
         let length = x.shape[x.rank - 2]
         let (cos, sin) = createCosSinTheta(length: length, dims: dims, base: Float(base))
         return computeRoPE(costheta: cos, sintheta: sin, x: x, dims: dims)

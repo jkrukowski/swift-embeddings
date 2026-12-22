@@ -46,6 +46,7 @@ private func splitHeads(_ tensor: MLTensor, count: Int, size: Int) -> MLTensor {
 }
 
 /// Shared by the BERT, RoBERTa and XLM-RoBERTa encoders.
+/// Supply floating-point queries, keys, and values.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 func bertSelfAttention(
     query: MLTensor,
@@ -56,9 +57,6 @@ func bertSelfAttention(
     attentionHeadSize: Int,
     allHeadSize: Int
 ) -> MLTensor {
-    preconditionFloatingPoint(query, name: "query")
-    preconditionFloatingPoint(key, name: "key")
-    preconditionFloatingPoint(value, name: "value")
     let queries = splitHeads(query, count: numAttentionHeads, size: attentionHeadSize)
         .transposed(permutation: 0, 2, 1, 3)
     // Go straight to [batch, heads, headSize, tokens] for Q @ Kᵀ.

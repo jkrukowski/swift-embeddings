@@ -1,8 +1,8 @@
 import CoreML
 import Foundation
 
-// Scaled dot product attention
-// Ref: https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html#torch-nn-functional-scaled-dot-product-attention
+/// Computes [scaled dot product attention](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html)
+/// with floating-point queries, keys, and values.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func sdpa(
     query: MLTensor,
@@ -11,6 +11,9 @@ public func sdpa(
     mask: MLTensor? = nil,
     scale: Float? = nil
 ) -> MLTensor {
+    preconditionFloatingPoint(query, name: "query")
+    preconditionFloatingPoint(key, name: "key")
+    preconditionFloatingPoint(value, name: "value")
     precondition(
         query.rank >= 2,
         "query must have at least 2 dimensions, got shape \(query.shape)"
@@ -48,16 +51,22 @@ public func sdpa(
     let scores =
         query.cast(to: Float.self).matmul(keyTransposed.cast(to: Float.self)) * scaleFactor
     let logits = mask.map { scores + $0 } ?? scores
-    return logits.softmax(alongAxis: -1).matmul(value).castLikeFloatingPoint(value)
+    return logits.softmax(alongAxis: -1).matmul(value).cast(like: value)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
-extension MLTensor {
-    /// Returns a floating-point result in the type of a floating-point `input`.
-    /// For integer input the result stays as it is, so fractions are not truncated.
-    package func castLikeFloatingPoint(_ input: MLTensor) -> MLTensor {
-        input.scalarType is any BinaryInteger.Type ? self : cast(like: input)
-    }
+package func preconditionFloatingPoint(
+    _ tensor: MLTensor,
+    name: StaticString,
+    file: StaticString = #fileID,
+    line: UInt = #line
+) {
+    precondition(
+        tensor.scalarType is any BinaryFloatingPoint.Type,
+        "\(name) must be a floating-point tensor, got \(tensor.scalarType)",
+        file: file,
+        line: line
+    )
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
@@ -65,6 +74,7 @@ public func norm(_ x: MLTensor, alongAxes: Int = 1, keepRank: Bool = false) -> M
     x.squared().sum(alongAxes: alongAxes, keepRank: keepRank).squareRoot()
 }
 
+/// Normalizes floating-point embeddings along the specified axis.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func normalizeEmbeddings(
     _ embeddings: MLTensor,
@@ -72,10 +82,11 @@ public func normalizeEmbeddings(
     keepRank: Bool = true,
     eps: Float = 1e-9
 ) -> MLTensor {
+    preconditionFloatingPoint(embeddings, name: "embeddings")
     // Squaring a Float16 value as small as 256 would overflow.
     let values = embeddings.cast(to: Float.self)
     let norm = norm(values, alongAxes: alongAxes, keepRank: keepRank)
-    return (values / pointwiseMax(norm, MLTensor(eps))).castLikeFloatingPoint(embeddings)
+    return (values / pointwiseMax(norm, MLTensor(eps))).cast(like: embeddings)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)

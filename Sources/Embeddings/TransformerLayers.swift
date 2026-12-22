@@ -56,6 +56,9 @@ func bertSelfAttention(
     attentionHeadSize: Int,
     allHeadSize: Int
 ) -> MLTensor {
+    preconditionFloatingPoint(query, name: "query")
+    preconditionFloatingPoint(key, name: "key")
+    preconditionFloatingPoint(value, name: "value")
     let queries = splitHeads(query, count: numAttentionHeads, size: attentionHeadSize)
         .transposed(permutation: 0, 2, 1, 3)
     // Go straight to [batch, heads, headSize, tokens] for Q @ Kᵀ.
@@ -69,7 +72,7 @@ func bertSelfAttention(
         queries.cast(to: Float.self).matmul(keys.cast(to: Float.self))
         / sqrt(Float(attentionHeadSize))
     let logits = attentionMask.map { scores + $0.cast(to: Float.self) } ?? scores
-    let context = logits.softmax(alongAxis: -1).matmul(values).castLikeFloatingPoint(values)
+    let context = logits.softmax(alongAxis: -1).matmul(values).cast(like: values)
         .transposed(permutation: 0, 2, 1, 3)
     return context.reshaped(to: [context.shape[0], context.shape[1], allHeadSize])
 }

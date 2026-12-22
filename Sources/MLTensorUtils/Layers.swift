@@ -29,9 +29,13 @@ public func linear(weight: MLTensor, bias: MLTensor? = nil) -> Layer {
     }
 }
 
+/// Creates a layer normalization function for floating-point tensors.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func layerNorm(weight: MLTensor, bias: MLTensor, epsilon: Float) -> Layer {
-    { x in
+    preconditionFloatingPoint(weight, name: "layerNorm weight")
+    preconditionFloatingPoint(bias, name: "layerNorm bias")
+    return { x in
+        preconditionFloatingPoint(x, name: "layerNorm input")
         // Compute the variance before rounding back to the activation type.
         let values = x.cast(to: Float.self)
         let mean = values.mean(alongAxes: -1, keepRank: true)
@@ -39,23 +43,28 @@ public func layerNorm(weight: MLTensor, bias: MLTensor, epsilon: Float) -> Layer
         let variance = xshift.squared().mean(alongAxes: -1, keepRank: true)
         let invstd = (variance + epsilon).rsqrt()
         let norm = xshift * invstd
-        return (norm * weight + bias).castLikeFloatingPoint(x)
+        return (norm * weight + bias).cast(like: x)
     }
 }
 
+/// Creates an RMS normalization function for floating-point tensors.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func rmsNorm(weight: MLTensor, epsilon: Float) -> Layer {
-    { x in
+    preconditionFloatingPoint(weight, name: "rmsNorm weight")
+    return { x in
+        preconditionFloatingPoint(x, name: "rmsNorm input")
         let values = x.cast(to: Float.self)
         let variance = values.squared().mean(alongAxes: -1, keepRank: true)
         let norm = values * (variance + epsilon).rsqrt()
-        return norm.castLikeFloatingPoint(x) * weight
+        return norm.cast(like: x) * weight
     }
 }
 
+/// Creates a rotary position embedding layer for floating-point inputs.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func roPE(dims: Int, base: Int = 10_000) -> Layer {
     { x in
+        preconditionFloatingPoint(x, name: "roPE input")
         let length = x.shape[x.rank - 2]
         let (cos, sin) = createCosSinTheta(length: length, dims: dims, base: Float(base))
         return computeRoPE(costheta: cos, sintheta: sin, x: x, dims: dims)
@@ -77,12 +86,11 @@ func computeRoPE(
         tail == 0
         ? x.split(count: 2, alongAxis: -1)
         : x.split(sizes: [half, half, tail], alongAxis: -1)
-    let cos = costheta.castLikeFloatingPoint(x)
-    let sin = sintheta.castLikeFloatingPoint(x)
+    let cos = costheta.cast(like: x)
+    let sin = sintheta.cast(like: x)
     let rx1 = parts[0] * cos - parts[1] * sin
     let rx2 = parts[0] * sin + parts[1] * cos
-    // Integer input rotates in Float32, so the unrotated suffix must match it.
-    let rotated = tail == 0 ? [rx1, rx2] : [rx1, rx2, parts[2].cast(like: rx1)]
+    let rotated = tail == 0 ? [rx1, rx2] : [rx1, rx2, parts[2]]
     return MLTensor(concatenating: rotated, alongAxis: -1)
 }
 

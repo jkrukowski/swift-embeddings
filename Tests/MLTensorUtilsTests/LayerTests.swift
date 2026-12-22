@@ -176,19 +176,35 @@ import TestingUtils
     }
 #endif
 
-@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
-@Test func integerInputsKeepFractionalResults() async throws {
-    // Two positions, a rotated pair and an unrotated suffix.
-    let input = MLTensor(shape: [2, 3], scalars: [1, 0, 2, 1, 0, 3] as [Int32])
-    let rotated = roPE(dims: 2)(input)
-    try #require(rotated.scalarType is Float.Type)
-    #expect(allClose(await rotated.scalars(of: Float.self), [1, 0, 2, Float.cos(1), Float.sin(1), 3]))
+#if compiler(>=6.2) && os(macOS)
+    @available(macOS 15.0, *)
+    @Test func layersRequireFloatingPointInputs() async {
+        await #expect(processExitsWith: .failure) {
+            _ = roPE(dims: 2)(MLTensor(shape: [2, 2], scalars: [1, 0, 1, 0] as [Int32]))
+        }
+        await #expect(processExitsWith: .failure) {
+            let weight = MLTensor(ones: [2], scalarType: Float.self)
+            let bias = MLTensor(zeros: [2], scalarType: Float.self)
+            _ = layerNorm(weight: weight, bias: bias, epsilon: 1e-5)(MLTensor([1, 2] as [Int32]))
+        }
+        await #expect(processExitsWith: .failure) {
+            let weight = MLTensor(ones: [2], scalarType: Float.self)
+            _ = rmsNorm(weight: weight, epsilon: 1e-5)(MLTensor([true, false]))
+        }
+    }
 
-    let norm = layerNorm(
-        weight: MLTensor(ones: [2], scalarType: Float.self),
-        bias: MLTensor(zeros: [2], scalarType: Float.self),
-        epsilon: 0
-    )(MLTensor(shape: [1, 2], scalars: [1, 2] as [Int32]))
-    try #require(norm.scalarType is Float.Type)
-    #expect(allClose(await norm.scalars(of: Float.self), [-1, 1]))
-}
+    @available(macOS 15.0, *)
+    @Test func normalizationRequiresFloatingPointParameters() async {
+        await #expect(processExitsWith: .failure) {
+            let bias = MLTensor(zeros: [2], scalarType: Float.self)
+            _ = layerNorm(weight: MLTensor([1, 1] as [Int32]), bias: bias, epsilon: 1e-5)
+        }
+        await #expect(processExitsWith: .failure) {
+            let weight = MLTensor(ones: [2], scalarType: Float.self)
+            _ = layerNorm(weight: weight, bias: MLTensor([false, false]), epsilon: 1e-5)
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = rmsNorm(weight: MLTensor([1, 1] as [Int32]), epsilon: 1e-5)
+        }
+    }
+#endif

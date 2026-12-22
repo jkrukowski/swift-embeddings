@@ -54,6 +54,16 @@ struct BatchEncodingTests {
         }
     }
 
+    #if compiler(>=6.2) && os(macOS)
+        @available(macOS 15.0, *)
+        @Test func poolingRequiresFloatingPointStates() async {
+            await #expect(processExitsWith: .failure) {
+                let states = MLTensor(shape: [1, 2, 1], scalars: [1, 2] as [Int32])
+                _ = processResult(states, with: .meanPool(normalize: false))
+            }
+        }
+    #endif
+
     #if !arch(x86_64)
         @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
         private func float16Bert() -> Bert.ModelBundle {

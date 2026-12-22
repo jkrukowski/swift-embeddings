@@ -240,11 +240,11 @@ func processResult(
     with postProcess: PostProcess?,
     attentionMask: MLTensor? = nil
 ) -> MLTensor {
+    guard let postProcess else { return result }
+    preconditionFloatingPoint(result, name: "token states")
     let pooled: MLTensor
     let normalize: Bool
     switch postProcess {
-    case .none:
-        return result
     case .clsTokenPool(let shouldNormalize):
         pooled = token(at: 0, in: result)
         normalize = shouldNormalize
@@ -263,7 +263,7 @@ func processResult(
         normalize = shouldNormalize
     }
     let embedding = normalize ? normalizeEmbeddings(pooled) : pooled
-    return embedding.castLikeFloatingPoint(result)
+    return embedding.cast(like: result)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)

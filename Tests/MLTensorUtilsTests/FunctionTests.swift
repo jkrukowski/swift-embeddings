@@ -245,16 +245,31 @@ import TestingUtils
     #expect(allClose(resultArray, expectedArray) == true)
 }
 
-@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
-@Test func integerInputsReturnFloat32() async throws {
-    let normalized = normalizeEmbeddings(MLTensor(shape: [1, 2], scalars: [3, 4] as [Int32]))
-    try #require(normalized.scalarType is Float.Type)
-    #expect(allClose(await normalized.scalars(of: Float.self), [0.6, 0.8]))
+#if compiler(>=6.2) && os(macOS)
+    @available(macOS 15.0, *)
+    @Test func normalizationRequiresFloatingPointEmbeddings() async {
+        await #expect(processExitsWith: .failure) {
+            _ = normalizeEmbeddings(MLTensor([3, 4] as [Int32]))
+        }
+    }
 
-    let query = MLTensor(zeros: [1, 1, 1], scalarType: Float.self)
-    let key = MLTensor(zeros: [1, 2, 1], scalarType: Float.self)
-    let value = MLTensor(shape: [1, 2, 1], scalars: [1, 2] as [Int32])
-    let attention = sdpa(query: query, key: key, value: value)
-    try #require(attention.scalarType is Float.Type)
-    #expect(allClose(await attention.scalars(of: Float.self), [1.5]))
-}
+    @available(macOS 15.0, *)
+    @Test func attentionRequiresFloatingPointInputs() async {
+        await #expect(processExitsWith: .failure) {
+            let query = MLTensor(zeros: [1, 1], scalarType: Int32.self)
+            let input = MLTensor(zeros: [1, 1], scalarType: Float.self)
+            _ = sdpa(query: query, key: input, value: input)
+        }
+        await #expect(processExitsWith: .failure) {
+            let key = MLTensor(zeros: [1, 1], scalarType: Int32.self)
+            let input = MLTensor(zeros: [1, 1], scalarType: Float.self)
+            _ = sdpa(query: input, key: key, value: input)
+        }
+        await #expect(processExitsWith: .failure) {
+            let query = MLTensor(zeros: [1, 1], scalarType: Float.self)
+            let key = MLTensor(zeros: [2, 1], scalarType: Float.self)
+            let value = MLTensor(shape: [2, 1], scalars: [true, false])
+            _ = sdpa(query: query, key: key, value: value)
+        }
+    }
+#endif

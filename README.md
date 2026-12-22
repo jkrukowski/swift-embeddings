@@ -255,6 +255,7 @@ Reductions such as mean pooling and normalization use `Float32` internally
 to avoid overflow.
 To read either type as Swift `Float` values, use
 `await encoded.cast(to: Float.self).shapedArray(of: Float.self).scalars`.
+`Model2Vec` and `StaticEmbeddings` always return `Float32`, whatever the weight type.
 
 When not derived from a `sentence-transformers` config, pooling defaults match each model's
 convention (`.clsTokenPool(normalize: false)` for `Bert` / `Roberta` / `XLMRoberta`,

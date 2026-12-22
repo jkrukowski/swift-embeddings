@@ -180,8 +180,9 @@ maximum difference across the single input and batch from `0.00504` to
 ### Float16 output checks
 
 The benchmarks read Float32 outputs with `shapedArray(of: Float.self)`.
-If you substitute Float16 weights, use
+If you substitute Float16 weights in a transformer model, use
 `shapedArray(of: Float16.self)` for that model's encode cases.
+`Model2Vec` and `StaticEmbeddings` always return Float32.
 
 On arm64, transformer layers run on the CPU when their input contains
 at most 131,072 Float16 values (256 KiB). On the M1, the CPU was faster than

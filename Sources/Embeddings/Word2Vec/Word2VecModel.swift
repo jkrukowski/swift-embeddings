@@ -46,16 +46,17 @@ extension Word2Vec {
             // across queries without retaining a second embedding matrix.
             let norms = rowNorms.withLock { cached in
                 if let cached { return cached }
-                let result = (norm(embeddings, alongAxes: 1) + Float.ulpOfOne).expandingShape(at: 1)
+                let result = norm(embeddings, alongAxes: 1) + Float.ulpOfOne
                 cached = result
                 return result
             }
-            let normalizedEmbeddings = embeddings / norms
-            let wordVector = normalizedEmbeddings.gathering(
-                atIndices: MLTensor([Int32(wordIndex)]),
-                alongAxis: 0
-            ).squeezingShape(at: 0)
-            let similarities = normalizedEmbeddings.matmul(wordVector)
+            // cos(a, b) = a·b / (|a| |b|). Divide the dot products instead of
+            // the matrix, so no normalized copy of the embeddings is built.
+            let index = MLTensor([Int32(wordIndex)])
+            let wordVector = embeddings.gathering(atIndices: index, alongAxis: 0)
+                .squeezingShape(at: 0)
+            let wordNorm = norms.gathering(atIndices: index, alongAxis: 0)
+            let similarities = embeddings.matmul(wordVector) / (norms * wordNorm)
 
             // +1 to account for the input word. NOTE: using `topK` function results in a hard crash
             let count = min(topK, similarities.shape[0] - 1) + 1

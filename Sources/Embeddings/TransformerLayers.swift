@@ -4,6 +4,9 @@ import MLTensorUtils
 
 /// Limit the lifetime of Core ML's temporary buffers to a single layer.
 /// The returned state remains alive for the next layer.
+///
+/// On arm64, `Float16` input of at most 131,072 values runs every layer on the
+/// CPU and ignores the current `MLComputePolicy`.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 func applyLayers<Layer>(
     _ layers: [Layer],

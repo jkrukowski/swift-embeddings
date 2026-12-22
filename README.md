@@ -266,6 +266,17 @@ Defaults to `.cpuAndGPU`, which also works around an occasional crash in the und
 `BNNS` matmul implementation, see more [here](https://github.com/jkrukowski/swift-embeddings/issues/17).
 Use `.cpuOnly` if you observe high memory usage.
 
+Some steps always run on the CPU, whatever policy you set:
+
+- Embedding-table lookups (token embeddings, `Model2Vec` and `StaticEmbeddings` pooling),
+  so the whole vocabulary is never copied to the GPU.
+- Each transformer layer, when the activations are `Float16` and have at most 131,072
+  values (256 KiB).
+- The exact `gelu` polynomial, when the activations are `Float32` and take at most 1 MiB.
+
+For these small inputs, CPU work is faster than many short GPU dispatches. Larger inputs
+use the policy you set.
+
 `Clip` also uses `EncodeOptions`, but its pooling is fixed (EOS token → projection → L2
 normalize), so `postProcess` is ignored.
 

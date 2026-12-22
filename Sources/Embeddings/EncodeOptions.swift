@@ -22,6 +22,10 @@ public struct EncodeOptions: Sendable {
     /// How the token-level output is pooled into a single embedding.
     public var postProcess: PostProcess?
     /// Compute policy for the underlying `MLTensor` work.
+    ///
+    /// Embedding-table lookups always run on the CPU. Small inputs can also run
+    /// their transformer layers and `gelu` on the CPU, whatever this value is.
+    /// See the README section "Compute policy" for the size limits.
     public var computePolicy: MLComputePolicy
 
     public init(

@@ -61,6 +61,16 @@ struct StaticEmbeddingsTests {
         #expect(allClose(values, [0.6, 0.8, 0, 0, 0.8, 0.6]))
     }
 
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+    @Test func int8PoolingReturnsFloat32() async throws {
+        let weight = MLTensor(shape: [2, 2], scalars: [30, 40, 90, 120] as [Int8])
+        let batch = [MLTensor([0] as [Int32]), MLTensor([0, 1] as [Int32])]
+        let result = meanTokenEmbeddings(batch, weight: weight, dimension: 2, normalize: true)
+        try #require(result.scalarType is Float.Type)
+        let values = await result.scalars(of: Float.self)
+        #expect(allClose(values, [0.6, 0.8, 0.6, 0.8]))
+    }
+
     #if !arch(x86_64)
         @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
         @Test func float16PoolingPreservesEmptyRows() async throws {

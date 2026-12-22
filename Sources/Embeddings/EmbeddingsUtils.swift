@@ -289,6 +289,10 @@ func meanTokenEmbeddings(
     normalize: Bool
 ) -> MLTensor {
     let width = weight.shape[1]
+    precondition(
+        dimension > 0 && dimension <= width,
+        "Dimension must be in 1...\(width), got \(dimension)"
+    )
     var embeddings = withMLTensorComputePolicy(.cpuOnly) {
         let vectors = batch.map { ids in
             if let ids {
@@ -306,10 +310,17 @@ func meanTokenEmbeddings(
     if normalize {
         embeddings = embeddings / (norm(embeddings, alongAxes: 1, keepRank: true) + Float.ulpOfOne)
     }
-    // Keep the final conversion on the CPU with the sparse lookup.
-    return withMLTensorComputePolicy(.cpuOnly) {
-        embeddings.cast(like: weight)
-    }
+    // Keep Float16 weights in Float16. Quantized integer weights would lose
+    // the pooled values, so every other type stays in Float32.
+    #if !arch(x86_64)
+        if weight.scalarType == Float16.self {
+            // Keep the final conversion on the CPU with the sparse lookup.
+            return withMLTensorComputePolicy(.cpuOnly) {
+                embeddings.cast(to: Float16.self)
+            }
+        }
+    #endif
+    return embeddings
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)

@@ -7,6 +7,11 @@ public enum GELUApproximation {
 }
 
 // Ref: https://github.com/ml-explore/mlx-swift/blob/86ad75ab1ee96cd70325732b37cd830f87d7e43f/Source/MLXNN/Activations.swift#L659
+/// Applies the GELU activation.
+///
+/// - Note: For the exact form (`approximation == nil`) with `Float32` input of at
+///   most 1 MiB, the polynomial runs on the CPU and ignores the current
+///   `MLComputePolicy`. The exponential still uses the current policy.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func gelu(_ x: MLTensor, approximation: GELUApproximation? = nil) -> MLTensor {
     switch approximation {

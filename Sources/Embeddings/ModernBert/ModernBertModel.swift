@@ -107,11 +107,8 @@ extension ModernBert {
         }
 
         public func callAsFunction(_ inputIds: MLTensor) -> MLTensor {
-            let x = wi(inputIds)
-            let splitDim = x.shape[x.rank - 1] / 2
-            let input = x[0..., 0..., ..<splitDim]
-            let gate = x[0..., 0..., splitDim...]
-            return wo(gelu(input) * gate)
+            let parts = wi(inputIds).split(count: 2, alongAxis: -1)
+            return wo(gelu(parts[0]) * parts[1])
         }
     }
 }
@@ -260,50 +257,25 @@ extension ModernBert {
         }
 
         static func updateAttentionMask(
-            _ attentionMask: MLTensor,
+            _ attentionMask: MLTensor?,
+            sequenceLength: Int,
             localAttention: Int
-        ) -> (MLTensor, MLTensor) {
-            let batchSize = attentionMask.shape[0]
-            let seqLen = attentionMask.shape[1]
-            let halfWindow = Float(localAttention / 2)
-            let positions = MLTensor(
-                rangeFrom: 0.0,
-                to: Float(seqLen),
-                by: 1.0
-            )
-            let rows = positions.expandingShape(at: 0)  // [seqLen, 1]
-            let distanceMatrix = (rows - rows.transposed()).abs()
+        ) -> (global: MLTensor?, local: MLTensor?) {
+            // Padding depends only on the key. A [batch, 1, 1, length] mask
+            // broadcasts across heads and queries without a quadratic copy.
+            let padding = attentionMask.map {
+                ($0 .== 0.0).cast(to: Float.self).expandingShape(at: 1, 1) * -1e9
+            }
+            let radius = localAttention / 2
+            if sequenceLength - 1 <= radius { return (padding, padding) }
 
-            let windowMask = distanceMatrix .<= halfWindow
-            let maskValue = MLTensor(repeating: -1e9, shape: [batchSize, seqLen])
-            let zeroValue = MLTensor(zeros: [batchSize, seqLen], scalarType: Float.self)
-            let additiveMask2D = zeroValue.replacing(with: maskValue, where: attentionMask .== 0.0)
-
-            let additiveMask4D =
-                additiveMask2D
-                .expandingShape(at: 1)  // [batchSize, 1, seqLen]
-                .expandingShape(at: 2)  // [batchSize, 1, 1, seqLen]
-
-            // Broadcast to full shape by adding with zero tensor
-            let broadcastZero = MLTensor(
-                zeros: [batchSize, 1, seqLen, seqLen],
-                scalarType: Float.self
-            )
-            let globalAttentionMask = broadcastZero + additiveMask4D
-
-            // Create sliding window mask
-            // Start with -1e9 everywhere (outside window)
-            let slidingMask2D = MLTensor(repeating: -1e9, shape: [seqLen, seqLen])
-                .replacing(with: 0.0, where: windowMask)
-
-            let slidingMask4D =
-                slidingMask2D
-                .expandingShape(at: 0)  // [1, seqLen, seqLen]
-                .expandingShape(at: 1)  // [1, 1, seqLen, seqLen]
-
-            let broadcastSliding = broadcastZero + slidingMask4D
-            let slidingWindowMask = pointwiseMin(globalAttentionMask, broadcastSliding)
-            return (globalAttentionMask, slidingWindowMask)
+            let positions = MLTensor(0..<Int32(sequenceLength))
+            let distance = (positions.expandingShape(at: 0) - positions.expandingShape(at: 1)).abs()
+            let window = (distance .> Int32(radius)).cast(to: Float.self) * -1e9
+            if let padding {
+                return (padding, pointwiseMin(padding, window))
+            }
+            return (nil, window)
         }
 
         public func callAsFunction(
@@ -312,18 +284,14 @@ extension ModernBert {
             slidingWindowMask: MLTensor? = nil,
             positionIds: MLTensor? = nil
         ) -> MLTensor {
-            let batchSize = inputIds.shape[0]
-            let seqLen = inputIds.shape[1]
-            let inputAttentionMask =
-                attentionMask ?? MLTensor(ones: [batchSize, seqLen], scalarType: Float.self)
             let (globalMask, windowMask) = Self.updateAttentionMask(
-                inputAttentionMask,
+                attentionMask,
+                sequenceLength: inputIds.shape[1],
                 localAttention: localAttention
             )
-            var hiddenStates = embeddings(inputIds)
-            for encoder in layers {
-                hiddenStates = encoder(
-                    hiddenStates,
+            let hiddenStates = applyLayers(layers, to: embeddings(inputIds)) { encoder, input in
+                encoder(
+                    input,
                     attentionMask: globalMask,
                     slidingWindowMask: windowMask,
                     positionIds: positionIds
@@ -370,25 +338,14 @@ extension ModernBert {
         ) throws -> MLTensor {
             let options = options ?? defaultEncodeOptions
             return try withMLTensorComputePolicy(options.computePolicy) {
-                let batchTokenizeResult = try tokenizer.tokenizeTextsPaddingToLongest(
+                let batch = try tokenizer.tokenizeTextsPaddingToLongest(
                     texts,
                     padTokenId: options.padTokenId ?? 50283,
                     maxLength: options.maxLength
                 )
-                let inputIds = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.tokens
-                )
-                let attentionMask = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.attentionMask
-                )
-                let result = model(inputIds, attentionMask: attentionMask)
-                return processResult(
-                    result,
-                    with: options.postProcess,
-                    attentionMask: attentionMask
-                )
+                return batch.encode(postProcess: options.postProcess) { ids, mask in
+                    model(ids, attentionMask: mask)
+                }
             }
         }
     }

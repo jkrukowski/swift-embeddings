@@ -38,12 +38,15 @@ func resolveConfig(_ tokenizerConfig: TokenizerConfigType, in modelFolder: URL) 
 }
 
 func loadJSONConfig(at filePath: URL) throws -> [String: Any] {
+    try loadJSON(at: filePath, as: [String: Any].self)
+}
+
+private func loadJSON<Value>(at filePath: URL, as _: Value.Type) throws -> Value {
     let data = try Data(contentsOf: filePath)
-    let parsedData = try JSONSerialization.jsonObject(with: data, options: [])
-    guard let config = parsedData as? [String: Any] else {
-        throw EmbeddingsError.invalidFile
+    if let value = try JSONSerialization.jsonObject(with: data) as? Value {
+        return value
     }
-    return config
+    throw EmbeddingsError.invalidFile
 }
 
 @discardableResult
@@ -61,6 +64,7 @@ func downloadModelFromHub(
     )
 }
 
+/// Pools floating-point token states into a single embedding per input.
 public enum PostProcess: Sendable, Equatable {
     case clsTokenPool(normalize: Bool)
     case meanPool(normalize: Bool)
@@ -131,26 +135,21 @@ func loadSentenceTransformersDefaults(in modelFolder: URL) throws -> SentenceTra
 
 private func parseModuleLayout(in modelFolder: URL) throws -> ModuleLayout? {
     let modulesUrl = modelFolder.appendingPathComponent("modules.json")
-    guard FileManager.default.fileExists(atPath: modulesUrl.path) else {
+    if !FileManager.default.fileExists(atPath: modulesUrl.path) {
         return nil
     }
-    let modulesData = try Data(contentsOf: modulesUrl)
-    guard
-        let modules = try JSONSerialization.jsonObject(with: modulesData) as? [[String: Any]]
-    else {
-        throw EmbeddingsError.invalidFile
-    }
-
+    let modules = try loadJSON(at: modulesUrl, as: [[String: Any]].self)
     var layout = ModuleLayout()
     for module in modules {
-        guard let type = module["type"] as? String else { continue }
-        if type.hasSuffix(".Pooling") {
-            layout.hasPooling = true
-            layout.poolingPath = module["path"] as? String
-        } else if type.hasSuffix(".Transformer") {
-            layout.transformerPath = module["path"] as? String
-        } else if type.hasSuffix(".Normalize") {
-            layout.hasNormalize = true
+        if let type = module["type"] as? String {
+            if type.hasSuffix(".Pooling") {
+                layout.hasPooling = true
+                layout.poolingPath = module["path"] as? String
+            } else if type.hasSuffix(".Transformer") {
+                layout.transformerPath = module["path"] as? String
+            } else if type.hasSuffix(".Normalize") {
+                layout.hasNormalize = true
+            }
         }
     }
 
@@ -195,18 +194,17 @@ private func transformerMaxSeqLength(in transformerFolder: URL) throws -> Int? {
 
 private func tokenizerModelMaxLength(in modelFolder: URL) throws -> Int? {
     let tokenizerConfigUrl = modelFolder.appendingPathComponent("tokenizer_config.json")
-    guard FileManager.default.fileExists(atPath: tokenizerConfigUrl.path),
-        let modelMaxLength = try loadJSONConfig(at: tokenizerConfigUrl)["model_max_length"]
-            as? NSNumber
-    else {
+    if !FileManager.default.fileExists(atPath: tokenizerConfigUrl.path) {
         return nil
     }
+    let config = try loadJSONConfig(at: tokenizerConfigUrl)
     let maxReasonableSequenceLength: Double = 1_000_000
-    let value = modelMaxLength.doubleValue
-    guard value > 0, value < maxReasonableSequenceLength else {
-        return nil
+    if let value = (config["model_max_length"] as? NSNumber)?.doubleValue,
+        value > 0, value < maxReasonableSequenceLength
+    {
+        return Int(value)
     }
-    return Int(value)
+    return nil
 }
 
 private func poolingPostProcess(
@@ -226,8 +224,15 @@ private func poolingPostProcess(
         ("pooling_mode_weightedmean_tokens", nil),
     ]
     let enabled = booleanModes.filter { pooling[$0.key] as? Bool == true }
-    guard enabled.count == 1 else { return nil }
-    return enabled.first?.postProcess
+    if enabled.count == 1 {
+        return enabled[0].postProcess
+    }
+    return nil
+}
+
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+func token(at index: Int, in tensor: MLTensor) -> MLTensor {
+    tensor.gathering(atIndices: MLTensor([Int32(index)]), alongAxis: 1).squeezingShape(at: 1)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
@@ -236,46 +241,77 @@ func processResult(
     with postProcess: PostProcess?,
     attentionMask: MLTensor? = nil
 ) -> MLTensor {
+    guard let postProcess else { return result }
     let pooled: MLTensor
     let normalize: Bool
     switch postProcess {
-    case .none:
-        return result
     case .clsTokenPool(let shouldNormalize):
-        pooled = result[0..., 0, 0...]
+        pooled = token(at: 0, in: result)
         normalize = shouldNormalize
     case .meanPool(let shouldNormalize):
+        // Accumulate in Float32 so the sum can exceed the range of Float16.
+        let tokens = result.cast(to: Float.self)
         pooled =
             if let attentionMask {
-                maskedMeanPool(result, attentionMask: attentionMask)
+                maskedMeanPool(tokens, attentionMask: attentionMask)
             } else {
-                result.mean(alongAxes: 1, keepRank: false)
+                tokens.mean(alongAxes: 1, keepRank: false)
             }
         normalize = shouldNormalize
     case .lastTokenPool(let shouldNormalize):
         pooled = lastTokenPool(result, attentionMask: attentionMask)
         normalize = shouldNormalize
     }
-    return normalize ? normalizeEmbeddings(pooled) : pooled
+    let embedding = normalize ? normalizeEmbeddings(pooled) : pooled
+    return embedding.cast(like: result)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 func lastTokenPool(_ tensor: MLTensor, attentionMask: MLTensor? = nil) -> MLTensor {
+    guard let attentionMask else {
+        return token(at: tensor.shape[1] - 1, in: tensor)
+    }
     let seqLen = tensor.shape[1]
-    let lastIndex: MLTensor =
-        if let attentionMask {
-            attentionMask.sum(alongAxes: 1, keepRank: true) - 1.0
-        } else {
-            MLTensor(repeating: Float(seqLen - 1), shape: [tensor.shape[0], 1])
-        }
-    let positions = MLTensor(
-        rangeFrom: 0.0,
-        to: Float(seqLen),
-        by: 1.0
-    ).expandingShape(at: 0)
-    let oneHot = (positions .== lastIndex).cast(to: Float.self)
+    let lastIndex = attentionMask.sum(alongAxes: 1, keepRank: true) - 1.0
+    let positions = MLTensor((0..<seqLen).map(Float.init)).expandingShape(at: 0)
+    let oneHot = (positions .== lastIndex).cast(like: tensor)
     let selected = tensor * oneHot.expandingShape(at: 2)
     return selected.sum(alongAxes: 1, keepRank: false)
+}
+
+/// Static models average token vectors directly. Gather and reduce on the
+/// CPU so the whole vocabulary never needs to be copied to the GPU.
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+func meanTokenEmbeddings(
+    _ batch: [MLTensor?],
+    weight: MLTensor,
+    dimension: Int,
+    normalize: Bool
+) -> MLTensor {
+    let width = weight.shape[1]
+    precondition(
+        dimension > 0 && dimension <= width,
+        "Dimension must be in 1...\(width), got \(dimension)"
+    )
+    var embeddings = withMLTensorComputePolicy(.cpuOnly) {
+        let vectors = batch.map { ids in
+            if let ids {
+                weight.gathering(atIndices: ids, alongAxis: 0).cast(to: Float.self)
+                    .mean(alongAxes: 0)
+            } else {
+                MLTensor(zeros: [width], scalarType: Float.self)
+            }
+        }
+        return MLTensor(stacking: vectors, alongAxis: 0)
+    }
+    if dimension < width {
+        embeddings = embeddings.split(sizes: [dimension, width - dimension], alongAxis: 1)[0]
+    }
+    if normalize {
+        embeddings = embeddings / (norm(embeddings, alongAxes: 1, keepRank: true) + Float.ulpOfOne)
+    }
+    // Always Float32, whatever the weight type, so callers can read Float values.
+    return embeddings
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)

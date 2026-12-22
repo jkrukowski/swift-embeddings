@@ -78,7 +78,7 @@ extension NomicBert {
         }
 
         let safetensors = try Safetensors.read(at: weightsUrl)
-        let wordEmbeddings = try MLTensorUtils.embedding(
+        let wordEmbeddings = try vocabularyEmbedding(
             weight: safetensors.mlTensor(
                 forKey: loadConfig.modelConfig.weightKeyTransform(
                     "embeddings.word_embeddings.weight"
@@ -230,23 +230,21 @@ extension NomicBert {
             ) {
                 gateUpWeightResolved = combined
                 gateUpBiasResolved = gateUpBias
-            } else {
-                guard
-                    let fc11 = try? safetensors.mlTensor(
-                        forKey: loadConfig.modelConfig.weightKeyTransform(
-                            "encoder.layers.\(layerId).mlp.fc11.weight"
-                        )
-                    ),
-                    let fc12 = try? safetensors.mlTensor(
-                        forKey: loadConfig.modelConfig.weightKeyTransform(
-                            "encoder.layers.\(layerId).mlp.fc12.weight"
-                        )
+            } else if let fc11 = try? safetensors.mlTensor(
+                forKey: loadConfig.modelConfig.weightKeyTransform(
+                    "encoder.layers.\(layerId).mlp.fc11.weight"
+                )
+            ),
+                let fc12 = try? safetensors.mlTensor(
+                    forKey: loadConfig.modelConfig.weightKeyTransform(
+                        "encoder.layers.\(layerId).mlp.fc12.weight"
                     )
-                else {
-                    throw EmbeddingsError.invalidFile
-                }
+                )
+            {
                 gateUpWeightResolved = MLTensor(concatenating: [fc12, fc11], alongAxis: 0)
                 gateUpBiasResolved = nil
+            } else {
+                throw EmbeddingsError.invalidFile
             }
             let gateUp: MLTensorUtils.Layer =
                 if let gateUpBiasResolved {

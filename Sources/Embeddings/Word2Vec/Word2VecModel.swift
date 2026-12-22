@@ -1,6 +1,7 @@
 import CoreML
 import Foundation
 import MLTensorUtils
+import os
 
 public enum Word2Vec {}
 
@@ -10,6 +11,7 @@ extension Word2Vec {
         public let keyToIndex: [String: Int]
         public let indexToKey: [Int: String]
         public let embeddings: MLTensor
+        private let rowNorms = OSAllocatedUnfairLock<MLTensor?>(initialState: nil)
 
         public init(
             keyToIndex: [String: Int],
@@ -22,42 +24,49 @@ extension Word2Vec {
         }
 
         public func encode(_ word: String) -> MLTensor? {
-            guard let index = keyToIndex[word] else {
-                return nil
-            }
-            return embeddings[index]
+            batchEncode([word])?.squeezingShape(at: 0)
         }
 
         public func batchEncode(_ words: [String]) -> MLTensor? {
-            let indices = words.compactMap { keyToIndex[$0] }
-            let rows = indices.map { embeddings[$0] }
-            return MLTensor(stacking: rows, alongAxis: 0)
+            let indices = words.compactMap { keyToIndex[$0].map(Int32.init) }
+            if indices.isEmpty { return nil }
+            return withMLTensorComputePolicy(.cpuOnly) {
+                embeddings.gathering(atIndices: MLTensor(indices), alongAxis: 0)
+            }
         }
 
         public func mostSimilar(
             to word: String,
             topK: Int = 1
         ) async -> [(word: String, score: Float)] {
-            guard let wordIndex = keyToIndex[word] else {
+            guard topK > 0, let wordIndex = keyToIndex[word] else {
                 return []
             }
-            // Get the embedding vector for the input word
-            let wordVector = embeddings[wordIndex]
-
-            // Normalize the word vector
-            let wordVectorNorm = wordVector / (norm(wordVector, alongAxes: 0) + Float.ulpOfOne)
-
-            // Normalize all embedding vectors
-            let norms = norm(embeddings, alongAxes: 1) + Float.ulpOfOne
-            let normalizedEmbeddings = embeddings / norms.expandingShape(at: 1)
-
-            // Compute similarity
-            let similarities = normalizedEmbeddings.matmul(wordVectorNorm.transposed())
+            // `matmul` accepts only floating-point tensors. Integer embeddings,
+            // which only the public initializer can supply, are cast to Float32.
+            let matrix =
+                embeddings.scalarType is any BinaryInteger.Type
+                ? embeddings.cast(to: Float.self) : embeddings
+            // Only similarity searches need norms. Cache one scalar per word
+            // across queries without retaining a second embedding matrix.
+            let norms = rowNorms.withLock { cached in
+                if let cached { return cached }
+                let result = norm(matrix, alongAxes: 1) + Float.ulpOfOne
+                cached = result
+                return result
+            }
+            // cos(a, b) = a·b / (|a| |b|). Divide the dot products instead of
+            // the matrix, so no normalized copy of the embeddings is built.
+            let index = MLTensor([Int32(wordIndex)])
+            let wordVector = matrix.gathering(atIndices: index, alongAxis: 0)
+                .squeezingShape(at: 0)
+            let wordNorm = norms.gathering(atIndices: index, alongAxis: 0)
+            let similarities = matrix.matmul(wordVector) / (norms * wordNorm)
 
             // +1 to account for the input word. NOTE: using `topK` function results in a hard crash
-            let indices = similarities.argsort(descendingOrder: true)[
-                ..<min(topK + 1, similarities.shape[0])
-            ]
+            let count = min(topK, similarities.shape[0] - 1) + 1
+            let sorted = similarities.argsort(descendingOrder: true)
+            let indices = sorted.gathering(atIndices: MLTensor(0..<Int32(count)), alongAxis: 0)
             let values = similarities.gathering(atIndices: indices, alongAxis: 0)
 
             async let topIndices = indices.shapedArray(of: Int32.self).scalars
@@ -65,9 +74,9 @@ extension Word2Vec {
 
             return await zip(topIndices, topScores)
                 .filter { Int($0.0) != wordIndex }
+                .prefix(topK)
                 .compactMap { index, score in
-                    guard let word = indexToKey[Int(index)] else { return nil }
-                    return (word, score)
+                    indexToKey[Int(index)].map { ($0, score) }
                 }
         }
     }

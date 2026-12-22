@@ -8,6 +8,74 @@ import XCTest
 
 struct BertTests {
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+    @Test func attentionScalesAfterTheDotProduct() async {
+        // Halving this query first can flush it to zero on the GPU.
+        let query = MLTensor(shape: [1, 1, 4], scalars: [Float.leastNormalMagnitude, 0, 0, 0])
+        let key = MLTensor(
+            shape: [1, 5, 4],
+            scalars: [Float(2e38)] + Array(repeating: 0, count: 19)
+        )
+        let value = MLTensor(
+            shape: [1, 5, 4],
+            scalars: [Float(1)] + Array(repeating: 0, count: 19)
+        )
+        for policy in [MLComputePolicy.cpuOnly, .cpuAndGPU] {
+            let (attention, bert, reference) = withMLTensorComputePolicy(policy) {
+                let scores = query.matmul(key.transposed(permutation: 0, 2, 1)) * 0.5
+                let expected = scores.softmax(alongAxis: -1).matmul(value)
+                let attention = sdpa(query: query, key: key, value: value)
+                let bert = bertSelfAttention(
+                    query: query,
+                    key: key,
+                    value: value,
+                    attentionMask: nil,
+                    numAttentionHeads: 1,
+                    attentionHeadSize: 4,
+                    allHeadSize: 4
+                )
+                return (attention, bert, expected)
+            }
+            let expected = await reference.scalars(of: Float.self)
+            for output in [attention, bert] {
+                let actual = await output.scalars(of: Float.self)
+                #expect(allClose(actual, expected))
+            }
+        }
+    }
+
+    #if !arch(x86_64)
+        @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+        @Test func float16AttentionScoresDoNotOverflow() async throws {
+            // Each unscaled dot product is 64 * 40 * 40 = 102,400, above the Float16 maximum.
+            let hidden = MLTensor(repeating: 40, shape: [1, 2, 64], scalarType: Float16.self)
+            let value = MLTensor(
+                shape: [1, 2, 64],
+                scalars: Array(repeating: 1, count: 64) + Array(repeating: 3, count: 64),
+                scalarType: Float16.self
+            )
+            let mask = MLTensor(
+                shape: [1, 1, 1, 2],
+                scalars: [0, -10_000],
+                scalarType: Float.self
+            )
+            for (attentionMask, expected) in [(nil, Float16(2)), (mask, Float16(1))] {
+                let output = bertSelfAttention(
+                    query: hidden,
+                    key: hidden,
+                    value: value,
+                    attentionMask: attentionMask,
+                    numAttentionHeads: 1,
+                    attentionHeadSize: 64,
+                    allHeadSize: 64
+                )
+                try #require(output.scalarType is Float16.Type)
+                let values = await output.scalars(of: Float16.self)
+                #expect(values.allSatisfy { $0 == expected })
+            }
+        }
+    #endif
+
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
     @Test func pooler() async {
         let pooler1 = Bert.Pooler(
             dense: MLTensorUtils.linear(

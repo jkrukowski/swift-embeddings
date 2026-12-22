@@ -1,11 +1,11 @@
 # /// script
 # requires-python = "==3.12"
 # dependencies = [
-#     "torch",
-#     "transformers",
-#     "model2vec>=0.5.0",
-#     "sentence-transformers",
-#     "einops",
+#     "torch==2.15.0",
+#     "transformers==4.57.6",
+#     "model2vec==0.8.2",
+#     "sentence-transformers==5.2.0",
+#     "einops==0.8.2",
 # ]
 # ///
 

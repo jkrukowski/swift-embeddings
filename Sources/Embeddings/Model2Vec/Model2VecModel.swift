@@ -1,6 +1,5 @@
 import CoreML
 import Foundation
-import MLTensorUtils
 
 public enum Model2Vec {}
 
@@ -50,24 +49,12 @@ extension Model2Vec {
         ) throws -> MLTensor {
             try withMLTensorComputePolicy(computePolicy) {
                 let inputIdsBatch = try texts.map { try tokenize($0, maxLength: maxLength) }
-                let embeddingsBatch = inputIdsBatch.map { inputIds in
-                    if let inputIds {
-                        model.embeddings
-                            .gathering(atIndices: inputIds, alongAxis: 0)
-                            .mean(alongAxes: 0)
-                    } else {
-                        MLTensor(zeros: [model.dimienstion], scalarType: Int32.self)
-                    }
-                }
-                let embeddings = MLTensor(stacking: embeddingsBatch, alongAxis: 0).cast(
-                    to: Float.self
+                return meanTokenEmbeddings(
+                    inputIdsBatch,
+                    weight: model.embeddings,
+                    dimension: model.dimienstion,
+                    normalize: normalize
                 )
-                if normalize {
-                    let norm = norm(embeddings, alongAxes: 1, keepRank: true) + Float.ulpOfOne
-                    return embeddings / norm
-                } else {
-                    return embeddings
-                }
             }
         }
 

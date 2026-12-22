@@ -247,16 +247,16 @@ extension Qwen3 {
                 causalMask
                 .expandingShape(at: 0)  // [1, seqLen, seqLen]
                 .expandingShape(at: 0)  // [1, 1, seqLen, seqLen]
-            guard let attentionMask else {
-                return causal4D
+            if let attentionMask {
+                // Padding mask: 0 -> -1e9 on the key axis.
+                let paddingAdditive = (1.0 - attentionMask) * -1e9  // [batch, seqLen]
+                let padding4D =
+                    paddingAdditive
+                    .expandingShape(at: 1)  // [batch, 1, seqLen]
+                    .expandingShape(at: 1)  // [batch, 1, 1, seqLen]
+                return causal4D + padding4D
             }
-            // Padding mask: 0 -> -1e9 on the key axis.
-            let paddingAdditive = (1.0 - attentionMask) * -1e9  // [batch, seqLen]
-            let padding4D =
-                paddingAdditive
-                .expandingShape(at: 1)  // [batch, 1, seqLen]
-                .expandingShape(at: 1)  // [batch, 1, 1, seqLen]
-            return causal4D + padding4D
+            return causal4D
         }
 
         public func callAsFunction(
@@ -265,9 +265,8 @@ extension Qwen3 {
         ) -> MLTensor {
             let seqLen = inputIds.shape[1]
             let mask = Self.makeAttentionMask(seqLen: seqLen, attentionMask: attentionMask)
-            var hiddenStates = embedTokens(inputIds)
-            for layer in layers {
-                hiddenStates = layer(hiddenStates, attentionMask: mask)
+            let hiddenStates = applyLayers(layers, to: embedTokens(inputIds)) { layer, input in
+                layer(input, attentionMask: mask)
             }
             return norm(hiddenStates)
         }
@@ -310,25 +309,14 @@ extension Qwen3 {
         ) throws -> MLTensor {
             let options = options ?? defaultEncodeOptions
             return try withMLTensorComputePolicy(options.computePolicy) {
-                let batchTokenizeResult = try tokenizer.tokenizeTextsPaddingToLongest(
+                let batch = try tokenizer.tokenizeTextsPaddingToLongest(
                     texts,
                     padTokenId: options.padTokenId ?? 151_643,
                     maxLength: options.maxLength
                 )
-                let inputIds = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.tokens
-                )
-                let attentionMask = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.attentionMask
-                )
-                let result = model(inputIds, attentionMask: attentionMask)
-                return processResult(
-                    result,
-                    with: options.postProcess,
-                    attentionMask: attentionMask
-                )
+                return batch.encode(postProcess: options.postProcess) { ids, mask in
+                    model(ids, attentionMask: mask)
+                }
             }
         }
     }

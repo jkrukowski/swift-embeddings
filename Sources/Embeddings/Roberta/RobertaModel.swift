@@ -204,33 +204,19 @@ extension Roberta {
             self.allHeadSize = allHeadSize
         }
 
-        private func transposeForScores(_ x: MLTensor) -> MLTensor {
-            let newShape = x.shape.dropLast() + [numAttentionHeads, attentionHeadSize]
-            return x.reshaped(to: Array(newShape)).transposed(permutation: 0, 2, 1, 3)
-        }
-
         public func callAsFunction(
             hiddenStates: MLTensor,
             attentionMask: MLTensor?
         ) -> MLTensor {
-            let mixedQueryLayer = query(hiddenStates)
-            let mixedKeyLayer = key(hiddenStates)
-            let mixedValueLayer = value(hiddenStates)
-
-            let queryLayer = transposeForScores(mixedQueryLayer)
-            let keyLayer = transposeForScores(mixedKeyLayer)
-            let valueLayer = transposeForScores(mixedValueLayer)
-
-            var attentionScores = queryLayer.matmul(keyLayer.transposed(permutation: 0, 1, 3, 2))
-            attentionScores = attentionScores / sqrt(Float(attentionHeadSize))
-            if let attentionMask {
-                attentionScores = attentionScores + attentionMask
-            }
-            let attentionProbs = attentionScores.softmax(alongAxis: -1)
-            var contextLayer = attentionProbs.matmul(valueLayer)
-            contextLayer = contextLayer.transposed(permutation: [0, 2, 1, 3])
-            let newContextLayerShape = contextLayer.shape.dropLast(2) + [allHeadSize]
-            return contextLayer.reshaped(to: Array(newContextLayerShape))
+            bertSelfAttention(
+                query: query(hiddenStates),
+                key: key(hiddenStates),
+                value: value(hiddenStates),
+                attentionMask: attentionMask,
+                numAttentionHeads: numAttentionHeads,
+                attentionHeadSize: attentionHeadSize,
+                allHeadSize: allHeadSize
+            )
         }
     }
 }
@@ -314,14 +300,9 @@ extension Roberta {
             hiddenStates: MLTensor,
             attentionMask: MLTensor?
         ) -> MLTensor {
-            var hiddenStates = hiddenStates
-            for layer in layers {
-                hiddenStates = layer(
-                    hiddenStates: hiddenStates,
-                    attentionMask: attentionMask
-                )
+            applyLayers(layers, to: hiddenStates) { layer, input in
+                layer(hiddenStates: input, attentionMask: attentionMask)
             }
-            return hiddenStates
         }
     }
 }
@@ -397,25 +378,14 @@ extension Roberta {
             let options = options ?? defaultEncodeOptions
             let padTokenId = options.padTokenId ?? model.paddingTokenId
             return try withMLTensorComputePolicy(options.computePolicy) {
-                let batchTokenizeResult = try tokenizer.tokenizeTextsPaddingToLongest(
+                let batch = try tokenizer.tokenizeTextsPaddingToLongest(
                     texts,
                     padTokenId: padTokenId,
                     maxLength: options.maxLength
                 )
-                let inputIds = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.tokens
-                )
-                let attentionMask = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.attentionMask
-                )
-                let result = model(inputIds: inputIds, attentionMask: attentionMask)
-                return processResult(
-                    result,
-                    with: options.postProcess,
-                    attentionMask: attentionMask
-                )
+                return batch.encode(postProcess: options.postProcess) { ids, mask in
+                    model(inputIds: ids, attentionMask: mask)
+                }
             }
         }
     }

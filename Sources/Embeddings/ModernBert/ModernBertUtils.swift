@@ -66,7 +66,7 @@ extension ModernBert {
         loadConfig: LoadConfig = LoadConfig()
     ) async throws -> ModernBert.Model {
         let safetensors = try Safetensors.read(at: weightsUrl)
-        let tokenEmbeddings = try MLTensorUtils.embedding(
+        let tokenEmbeddings = try vocabularyEmbedding(
             weight: safetensors.mlTensor(
                 forKey: loadConfig.modelConfig.weightKeyTransform(
                     "embeddings.tok_embeddings.weight"

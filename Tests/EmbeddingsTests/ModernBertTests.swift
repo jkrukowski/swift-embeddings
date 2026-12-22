@@ -7,7 +7,7 @@ import TestingUtils
 
 struct ModernBertTests {
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
-    @Test func updateAttentionMaskAllUnmasked() async {
+    @Test func updateAttentionMaskAllUnmasked() async throws {
         let batchSize = 1
         let seqLen = 6
         let localAttention = 4
@@ -15,11 +15,12 @@ struct ModernBertTests {
 
         let (globalMask, slidingMask) = ModernBert.Model.updateAttentionMask(
             attentionMask,
+            sequenceLength: seqLen,
             localAttention: localAttention
         )
 
-        let globalData = await globalMask.scalars(of: Float.self)
-        let slidingData = await slidingMask.scalars(of: Float.self)
+        let globalData = try await #require(globalMask).scalars(of: Float.self)
+        let slidingData = try await #require(slidingMask).scalars(of: Float.self)
 
         #expect(globalData.allSatisfy { $0 == 0.0 })
         #expect(
@@ -38,7 +39,7 @@ struct ModernBertTests {
     }
 
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
-    @Test func updateAttentionMaskAllMasked() async {
+    @Test func updateAttentionMaskAllMasked() async throws {
         let batchSize = 1
         let seqLen = 4
         let localAttention = 4
@@ -46,18 +47,19 @@ struct ModernBertTests {
 
         let (globalMask, slidingMask) = ModernBert.Model.updateAttentionMask(
             attentionMask,
+            sequenceLength: seqLen,
             localAttention: localAttention
         )
 
-        let globalData = await globalMask.scalars(of: Float.self)
-        let slidingData = await slidingMask.scalars(of: Float.self)
+        let globalData = try await #require(globalMask).scalars(of: Float.self)
+        let slidingData = try await #require(slidingMask).scalars(of: Float.self)
 
         #expect(globalData.allSatisfy { $0 == -1e9 })
         #expect(slidingData.allSatisfy { $0 == -1e9 })
     }
 
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
-    @Test func updateAttentionMaskWithMaskedPositions() async {
+    @Test func updateAttentionMaskWithMaskedPositions() async throws {
         let batchSize = 1
         let seqLen = 6
         let localAttention = 4
@@ -70,25 +72,15 @@ struct ModernBertTests {
 
         let (globalMask, slidingMask) = ModernBert.Model.updateAttentionMask(
             attentionMask,
+            sequenceLength: seqLen,
             localAttention: localAttention
         )
 
-        let globalData = await globalMask.scalars(of: Float.self)
-        let slidingData = await slidingMask.scalars(of: Float.self)
+        let globalData = try await #require(globalMask).scalars(of: Float.self)
+        let slidingData = try await #require(slidingMask).scalars(of: Float.self)
 
-        #expect(
-            allClose(
-                globalData,
-                [
-                    0.0, 0.0, 0.0, 0.0, -1e+09, 0.0,
-                    0.0, 0.0, 0.0, 0.0, -1e+09, 0.0,
-                    0.0, 0.0, 0.0, 0.0, -1e+09, 0.0,
-                    0.0, 0.0, 0.0, 0.0, -1e+09, 0.0,
-                    0.0, 0.0, 0.0, 0.0, -1e+09, 0.0,
-                    0.0, 0.0, 0.0, 0.0, -1e+09, 0.0,
-                ]
-            )
-        )
+        #expect(globalMask?.shape == [batchSize, 1, 1, seqLen])
+        #expect(globalData == [0, 0, 0, 0, -1e9, 0])
 
         #expect(
             allClose(
@@ -102,6 +94,47 @@ struct ModernBertTests {
                     -1e+09, -1e+09, -1e+09, 0.0, -1e+09, 0.0,
                 ]
             )
+        )
+    }
+
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+    @Test func windowCoversEveryToken() async throws {
+        let unpadded = ModernBert.Model.updateAttentionMask(
+            nil,
+            sequenceLength: 3,
+            localAttention: 4
+        )
+        #expect(unpadded.global == nil)
+        #expect(unpadded.local == nil)
+
+        let mask = MLTensor(shape: [2, 3], scalars: [1, 1, 0, 1, 1, 1], scalarType: Float.self)
+        let padded = ModernBert.Model.updateAttentionMask(
+            mask,
+            sequenceLength: 3,
+            localAttention: 4
+        )
+        for mask in [padded.global, padded.local] {
+            let mask = try #require(mask)
+            #expect(mask.shape == [2, 1, 1, 3])
+            #expect(await mask.scalars(of: Float.self) == [0, 0, -1e9, 0, 0, 0])
+        }
+    }
+
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+    @Test func windowAndPaddingBroadcastAcrossRows() async throws {
+        let mask = MLTensor(shape: [2, 3], scalars: [1, 1, 0, 1, 1, 1], scalarType: Float.self)
+        let padded = ModernBert.Model.updateAttentionMask(
+            mask,
+            sequenceLength: 3,
+            localAttention: 2
+        )
+        let local = try #require(padded.local)
+        #expect(local.shape == [2, 1, 3, 3])
+        #expect(
+            await local.scalars(of: Float.self) == [
+                0, 0, -1e9, 0, 0, -1e9, -1e9, 0, -1e9,
+                0, 0, -1e9, 0, 0, 0, -1e9, 0, 0,
+            ]
         )
     }
 }

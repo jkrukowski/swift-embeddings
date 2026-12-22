@@ -67,22 +67,27 @@ extension Qwen3 {
     ) async throws -> Qwen3.Model {
         let safetensors = try Safetensors.read(at: weightsUrl)
 
-        func weight(_ key: String) throws -> MLTensor {
+        return try makeModel(config: config) { key in
             try safetensors.mlTensor(forKey: loadConfig.modelConfig.weightKeyTransform(key))
         }
+    }
 
-        func projection(_ key: String) throws -> MLTensorUtils.Layer {
-            if config.attentionBias {
-                try MLTensorUtils.linear(
-                    weight: weight("\(key).weight"),
-                    bias: weight("\(key).bias")
-                )
-            } else {
-                MLTensorUtils.linear(weight: try weight("\(key).weight"))
-            }
-        }
+    private static func projection(
+        _ key: String,
+        bias: Bool,
+        weight: (String) throws -> MLTensor
+    ) throws -> MLTensorUtils.Layer {
+        try MLTensorUtils.linear(
+            weight: weight("\(key).weight"),
+            bias: bias ? weight("\(key).bias") : nil
+        )
+    }
 
-        let embedTokens = try MLTensorUtils.embedding(
+    private static func makeModel(
+        config: Qwen3.ModelConfig,
+        weight: (String) throws -> MLTensor
+    ) throws -> Qwen3.Model {
+        let embedTokens = try vocabularyEmbedding(
             weight: weight("embed_tokens.weight")
         )
 
@@ -109,11 +114,12 @@ extension Qwen3 {
                 base: Int(config.ropeTheta)
             )
 
+            let bias = config.attentionBias
             let attention = Qwen3.Attention(
-                qProj: try projection("\(prefix).self_attn.q_proj"),
-                kProj: try projection("\(prefix).self_attn.k_proj"),
-                vProj: try projection("\(prefix).self_attn.v_proj"),
-                oProj: try projection("\(prefix).self_attn.o_proj"),
+                qProj: try projection("\(prefix).self_attn.q_proj", bias: bias, weight: weight),
+                kProj: try projection("\(prefix).self_attn.k_proj", bias: bias, weight: weight),
+                vProj: try projection("\(prefix).self_attn.v_proj", bias: bias, weight: weight),
+                oProj: try projection("\(prefix).self_attn.o_proj", bias: bias, weight: weight),
                 qNorm: qNorm,
                 kNorm: kNorm,
                 rotaryEmbeddings: rotaryEmbeddings,

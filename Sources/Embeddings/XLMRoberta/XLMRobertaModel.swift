@@ -67,7 +67,7 @@ extension XLMRoberta {
         }
 
         public func callAsFunction(hiddenStates: MLTensor) -> MLTensor {
-            let firstTokenTensor = hiddenStates[0..., 0]
+            let firstTokenTensor = token(at: 0, in: hiddenStates)
             let pooledOutput = dense(firstTokenTensor)
             return pooledOutput.tanh()
         }
@@ -201,33 +201,19 @@ extension XLMRoberta {
             self.scale = scale
         }
 
-        private func transposeForScores(_ x: MLTensor) -> MLTensor {
-            let newShape = x.shape.dropLast() + [numAttentionHeads, attentionHeadSize]
-            return x.reshaped(to: Array(newShape)).transposed(permutation: 0, 2, 1, 3)
-        }
-
         public func callAsFunction(
             hiddenStates: MLTensor,
             attentionMask: MLTensor?
         ) -> MLTensor {
-            let queries = query(hiddenStates)
-            let keys = key(hiddenStates)
-            let values = value(hiddenStates)
-
-            let queryLayer = transposeForScores(queries)
-            let keyLayer = transposeForScores(keys)
-            let valueLayer = transposeForScores(values)
-
-            var attentionScores = queryLayer.matmul(keyLayer.transposed(permutation: 0, 1, 3, 2))
-            attentionScores = attentionScores / sqrt(Float(attentionHeadSize))
-            if let attentionMask {
-                attentionScores = attentionScores + attentionMask
-            }
-            let attentionProbs = attentionScores.softmax(alongAxis: -1)
-            var contextLayer = attentionProbs.matmul(valueLayer)
-            contextLayer = contextLayer.transposed(permutation: 0, 2, 1, 3)
-            let newContextLayerShape = contextLayer.shape.dropLast(2) + [allHeadSize]
-            return contextLayer.reshaped(to: Array(newContextLayerShape))
+            bertSelfAttention(
+                query: query(hiddenStates),
+                key: key(hiddenStates),
+                value: value(hiddenStates),
+                attentionMask: attentionMask,
+                numAttentionHeads: numAttentionHeads,
+                attentionHeadSize: attentionHeadSize,
+                allHeadSize: allHeadSize
+            )
         }
     }
 }
@@ -335,14 +321,9 @@ extension XLMRoberta {
             hiddenStates: MLTensor,
             attentionMask: MLTensor?
         ) -> MLTensor {
-            var hiddenStates = hiddenStates
-            for layer in layers {
-                hiddenStates = layer(
-                    hiddenStates: hiddenStates,
-                    attentionMask: attentionMask
-                )
+            applyLayers(layers, to: hiddenStates) { layer, input in
+                layer(hiddenStates: input, attentionMask: attentionMask)
             }
-            return hiddenStates
         }
     }
 }
@@ -385,12 +366,21 @@ extension XLMRoberta {
             attentionMask: MLTensor? = nil,
             positionIds: MLTensor? = nil
         ) -> (sequenceOutput: MLTensor, pooledOutput: MLTensor?) {
-            let attentionMask =
-                attentionMask
-                ?? MLTensor(
-                    ones: inputIds.shape,
-                    scalarType: Float32.self
-                )
+            let output = sequenceOutput(
+                inputIds: inputIds,
+                tokenTypeIds: tokenTypeIds,
+                attentionMask: attentionMask,
+                positionIds: positionIds
+            )
+            return (output, pooler?(hiddenStates: output))
+        }
+
+        func sequenceOutput(
+            inputIds: MLTensor,
+            tokenTypeIds: MLTensor? = nil,
+            attentionMask: MLTensor? = nil,
+            positionIds: MLTensor? = nil
+        ) -> MLTensor {
             let tokenTypeIds =
                 tokenTypeIds
                 ?? MLTensor(
@@ -405,17 +395,8 @@ extension XLMRoberta {
                 tokenTypeIds: tokenTypeIds,
                 positionIds: positionIds
             )
-            let encoderOutput = encoder(
-                hiddenStates: embeddingOutput,
-                attentionMask: extendedAttentionMask(attentionMask)
-            )
-            let pooledOutput: MLTensor? =
-                if let pooler {
-                    pooler(hiddenStates: encoderOutput)
-                } else {
-                    nil
-                }
-            return (encoderOutput, pooledOutput)
+            let mask = attentionMask.map(extendedAttentionMask)
+            return encoder(hiddenStates: embeddingOutput, attentionMask: mask)
         }
     }
 }
@@ -445,8 +426,8 @@ extension XLMRoberta {
             return try withMLTensorComputePolicy(options.computePolicy) {
                 let tokens = try tokenizer.tokenizeText(text, maxLength: options.maxLength)
                 let inputIds = MLTensor(shape: [1, tokens.count], scalars: tokens)
-                let result = model(inputIds: inputIds)
-                return processResult(result.sequenceOutput, with: options.postProcess)
+                let result = model.sequenceOutput(inputIds: inputIds)
+                return processResult(result, with: options.postProcess)
             }
         }
 
@@ -457,25 +438,14 @@ extension XLMRoberta {
             let options = options ?? defaultEncodeOptions
             let padTokenId = options.padTokenId ?? model.paddingTokenId
             return try withMLTensorComputePolicy(options.computePolicy) {
-                let batchTokenizeResult = try tokenizer.tokenizeTextsPaddingToLongest(
+                let batch = try tokenizer.tokenizeTextsPaddingToLongest(
                     texts,
                     padTokenId: padTokenId,
                     maxLength: options.maxLength
                 )
-                let inputIds = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.tokens
-                )
-                let attentionMask = MLTensor(
-                    shape: batchTokenizeResult.shape,
-                    scalars: batchTokenizeResult.attentionMask
-                )
-                let result = model(inputIds: inputIds, attentionMask: attentionMask)
-                return processResult(
-                    result.sequenceOutput,
-                    with: options.postProcess,
-                    attentionMask: attentionMask
-                )
+                return batch.encode(postProcess: options.postProcess) { ids, mask in
+                    model.sequenceOutput(inputIds: ids, attentionMask: mask)
+                }
             }
         }
     }

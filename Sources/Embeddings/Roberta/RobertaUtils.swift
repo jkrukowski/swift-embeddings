@@ -67,7 +67,7 @@ extension Roberta {
     ) throws -> Roberta.Model {
         // NOTE: just `safetensors` support for now
         let safetensors = try Safetensors.read(at: weightsUrl)
-        let wordEmbeddings = try MLTensorUtils.embedding(
+        let wordEmbeddings = try vocabularyEmbedding(
             weight: safetensors.mlTensor(
                 forKey: loadConfig.modelConfig.weightKeyTransform(
                     "embeddings.word_embeddings.weight"

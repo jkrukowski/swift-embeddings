@@ -1,8 +1,9 @@
 import CoreML
 import Foundation
 
-// Scaled dot product attention
-// Ref: https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html#torch-nn-functional-scaled-dot-product-attention
+/// Computes [scaled dot product attention](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html)
+/// with floating-point queries, keys, and values. If supplied, `mask` should
+/// contain floating-point biases to add to the attention scores.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func sdpa(
     query: MLTensor,
@@ -32,11 +33,8 @@ public func sdpa(
         "key and value must have the same rank, got key: \(key.rank), value: \(value.rank)"
     )
 
-    let L = query.shape[query.shape.count - 2]
-    let S = key.shape[key.shape.count - 2]
     let queryLastDim = query.shape[query.shape.count - 1]
     let scaleFactor = scale ?? (1.0 / sqrt(Float(queryLastDim)))
-    let attnBias = mask ?? MLTensor(repeating: 0.0, shape: [L, S])
 
     let rank = key.rank
     var permutation = Array(0..<rank)
@@ -44,10 +42,14 @@ public func sdpa(
     permutation[rank - 1] = rank - 2
     let keyTransposed = key.transposed(permutation: permutation)
 
-    var attnWeight = query.matmul(keyTransposed) * scaleFactor
-    attnWeight = attnWeight + attnBias
-    attnWeight = attnWeight.softmax(alongAxis: -1)
-    return attnWeight.matmul(value)
+    // Compute the dot products in Float32: Float16 products can exceed 65,504
+    // and become infinite. Scale afterwards, because scaling queries first can
+    // flush small values to zero on the GPU. Keep small probabilities in
+    // Float32 until they have weighted the values.
+    let scores =
+        query.cast(to: Float.self).matmul(keyTransposed.cast(to: Float.self)) * scaleFactor
+    let logits = mask.map { scores + $0 } ?? scores
+    return logits.softmax(alongAxis: -1).matmul(value).cast(like: value)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
@@ -55,6 +57,7 @@ public func norm(_ x: MLTensor, alongAxes: Int = 1, keepRank: Bool = false) -> M
     x.squared().sum(alongAxes: alongAxes, keepRank: keepRank).squareRoot()
 }
 
+/// Normalizes floating-point embeddings along the specified axis.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func normalizeEmbeddings(
     _ embeddings: MLTensor,
@@ -62,8 +65,10 @@ public func normalizeEmbeddings(
     keepRank: Bool = true,
     eps: Float = 1e-9
 ) -> MLTensor {
-    let norm = norm(embeddings, alongAxes: alongAxes, keepRank: keepRank)
-    return embeddings / pointwiseMax(norm, MLTensor(eps))
+    // Squaring a Float16 value as small as 256 would overflow.
+    let values = embeddings.cast(to: Float.self)
+    let norm = norm(values, alongAxes: alongAxes, keepRank: keepRank)
+    return (values / pointwiseMax(norm, MLTensor(eps))).cast(like: embeddings)
 }
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
@@ -88,6 +93,8 @@ public func euclideanDistance(_ x: MLTensor, _ y: MLTensor, alongAxes: Int = 1) 
     (x - y).squared().sum(alongAxes: alongAxes).squareRoot()
 }
 
+/// Creates an additive mask that prevents attention to future tokens.
+/// Use a floating-point `scalarType` so the mask can represent negative penalties.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func additiveCausalMask<Scalar: MLTensorScalar>(
     _ n: Int32,
@@ -95,5 +102,6 @@ public func additiveCausalMask<Scalar: MLTensorScalar>(
 ) -> MLTensor {
     let indices = MLTensor(0..<n)
     let mask = indices.expandingShape(at: 1) .< indices.expandingShape(at: 0)
-    return mask.cast(to: scalarType) * -1e9
+    // Apply the penalty before casting so unmasked Float16 entries stay zero.
+    return (mask.cast(to: Float.self) * -1e9).cast(to: scalarType)
 }

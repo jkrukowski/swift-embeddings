@@ -43,6 +43,34 @@ struct BertTests {
         }
     }
 
+    #if !arch(x86_64)
+        @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+        @Test func float16AttentionScoresDoNotOverflow() async throws {
+            // Each unscaled dot product is 64 * 40 * 40 = 102,400, above the Float16 maximum.
+            let hidden = MLTensor(repeating: 40, shape: [1, 2, 64], scalarType: Float16.self)
+            let value = MLTensor(
+                shape: [1, 2, 64],
+                scalars: Array(repeating: 1, count: 64) + Array(repeating: 3, count: 64),
+                scalarType: Float16.self
+            )
+            let mask = MLTensor(shape: [1, 1, 1, 2], scalars: [0, -10_000], scalarType: Float.self)
+            for (attentionMask, expected) in [(nil, Float16(2)), (mask, Float16(1))] {
+                let output = bertSelfAttention(
+                    query: hidden,
+                    key: hidden,
+                    value: value,
+                    attentionMask: attentionMask,
+                    numAttentionHeads: 1,
+                    attentionHeadSize: 64,
+                    allHeadSize: 64
+                )
+                try #require(output.scalarType is Float16.Type)
+                let values = await output.scalars(of: Float16.self)
+                #expect(values.allSatisfy { $0 == expected })
+            }
+        }
+    #endif
+
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
     @Test func pooler() async {
         let pooler1 = Bert.Pooler(

@@ -41,9 +41,12 @@ public func sdpa(
     permutation[rank - 1] = rank - 2
     let keyTransposed = key.transposed(permutation: permutation)
 
-    // Scaling queries first can flush small values to zero on the GPU.
-    // Keep small probabilities in Float32 until they have weighted the values.
-    let scores = (query.matmul(keyTransposed) * scaleFactor).cast(to: Float.self)
+    // Compute the dot products in Float32: Float16 products can exceed 65,504
+    // and become infinite. Scale afterwards, because scaling queries first can
+    // flush small values to zero on the GPU. Keep small probabilities in
+    // Float32 until they have weighted the values.
+    let scores =
+        query.cast(to: Float.self).matmul(keyTransposed.cast(to: Float.self)) * scaleFactor
     let logits = mask.map { scores + $0 } ?? scores
     return logits.softmax(alongAxis: -1).matmul(value).cast(like: value)
 }

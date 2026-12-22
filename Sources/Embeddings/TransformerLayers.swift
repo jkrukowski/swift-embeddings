@@ -63,9 +63,13 @@ func bertSelfAttention(
         .transposed(permutation: 0, 2, 3, 1)
     let values = splitHeads(value, count: numAttentionHeads, size: attentionHeadSize)
         .transposed(permutation: 0, 2, 1, 3)
-    let scores = queries.matmul(keys) / sqrt(Float(attentionHeadSize))
-    let logits = attentionMask.map { scores + $0.cast(like: scores) } ?? scores
-    let context = logits.softmax(alongAxis: -1).matmul(values)
+    // Like `sdpa`: keep scores and probabilities in Float32, so Float16 products
+    // cannot overflow and small probabilities do not underflow.
+    let scores =
+        queries.cast(to: Float.self).matmul(keys.cast(to: Float.self))
+        / sqrt(Float(attentionHeadSize))
+    let logits = attentionMask.map { scores + $0.cast(to: Float.self) } ?? scores
+    let context = logits.softmax(alongAxis: -1).matmul(values).cast(like: values)
         .transposed(permutation: 0, 2, 1, 3)
     return context.reshaped(to: [context.shape[0], context.shape[1], allHeadSize])
 }

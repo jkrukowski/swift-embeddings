@@ -55,6 +55,20 @@ import TestingUtils
     }
 
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+    @Test func float16AttentionScoresDoNotOverflow() async throws {
+        // Each unscaled dot product is 64 * 40 * 40 = 102,400, above the Float16 maximum.
+        let query = MLTensor(repeating: 40, shape: [1, 1, 2, 64], scalarType: Float16.self)
+        let value = MLTensor(shape: [1, 1, 2, 1], scalars: [1, 3], scalarType: Float16.self)
+        for policy in [MLComputePolicy.cpuOnly, .cpuAndGPU] {
+            let output = withMLTensorComputePolicy(policy) {
+                sdpa(query: query, key: query, value: value)
+            }
+            try #require(output.scalarType is Float16.Type)
+            #expect(await output.scalars(of: Float16.self) == [2, 2])
+        }
+    }
+
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
     @Test func float16CausalMaskKeepsVisibleTokens() async throws {
         let mask = additiveCausalMask(2, scalarType: Float16.self)
         try #require(mask.scalarType is Float16.Type)

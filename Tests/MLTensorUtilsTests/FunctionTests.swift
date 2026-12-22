@@ -69,6 +69,22 @@ import TestingUtils
     }
 
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
+    @Test func float16RotaryAttentionAvoidsRotationOverflow() async throws {
+        // At position 1 the second rotated component exceeds the Float16 range.
+        let input = MLTensor(shape: [1, 2, 2], scalars: [0, 0, 49_984, 49_984] as [Float16])
+        let value = MLTensor(shape: [1, 2, 2], scalars: [0, 0, 1, 0] as [Float16])
+        for policy in [MLComputePolicy.cpuOnly, .cpuAndGPU] {
+            let output = withMLTensorComputePolicy(policy) {
+                let rotated = roPE(dims: 2)(input)
+                return sdpa(query: rotated, key: rotated, value: value)
+            }
+            try #require(output.scalarType is Float16.Type)
+            let actual = await output.scalars(of: Float16.self)
+            #expect(actual == [0.5, 0, 1, 0])
+        }
+    }
+
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
     @Test func float16CausalMaskKeepsVisibleTokens() async throws {
         let mask = additiveCausalMask(2, scalarType: Float16.self)
         try #require(mask.scalarType is Float16.Type)

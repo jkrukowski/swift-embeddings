@@ -99,7 +99,8 @@ let encoded = try modelBundle.encode("The cat is black")
 
 The original [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
 checkpoint uses `BF16`, which `MLTensor` cannot represent. Use weights converted
-to `Float16` or `Float32`.
+to `Float16` or `Float32`. On Intel Macs, use `Float32` for macOS and Mac Catalyst
+because the safetensors loader cannot load `Float16` weights on x86_64.
 
 ### CLIP (Contrastive Language–Image Pre-training)
 
@@ -251,8 +252,9 @@ let encoded = try modelBundle.encode("The cat is black", options: options)
 Both `encode` and `batchEncode` return `Float16` tensors for `Float16` weights
 and `Float32` tensors for `Float32` weights. This applies to raw token output
 and all pooling options, including normalization.
-Reductions such as mean pooling and normalization use `Float32` internally
-to avoid overflow.
+Mean pooling and normalization use `Float32` internally to avoid overflow.
+Rotary position embeddings (`roPE`) return `Float32` queries and keys for the
+same reason. Attention returns the value tensor's floating-point type.
 To read either type as Swift `Float` values, use
 `await encoded.cast(to: Float.self).shapedArray(of: Float.self).scalars`.
 `Model2Vec` and `StaticEmbeddings` always return `Float32`, whatever the weight type.

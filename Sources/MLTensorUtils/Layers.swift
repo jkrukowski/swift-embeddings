@@ -55,7 +55,8 @@ public func rmsNorm(weight: MLTensor, epsilon: Float) -> Layer {
     }
 }
 
-/// Creates a rotary position embedding layer for floating-point inputs.
+/// Rotates floating-point inputs and returns Float32 queries or keys.
+/// Rotation can exceed the Float16 range even when the final attention output fits.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
 public func roPE(dims: Int, base: Int = 10_000) -> Layer {
     { x in
@@ -74,16 +75,15 @@ func computeRoPE(
 ) -> MLTensor {
     // Split both rotary halves in one operation. Some models leave a
     // suffix of each attention head unrotated.
+    let x = x.cast(to: Float.self)
     let half = dims / 2
     let tail = x.shape[x.rank - 1] - dims
     let parts =
         tail == 0
         ? x.split(count: 2, alongAxis: -1)
         : x.split(sizes: [half, half, tail], alongAxis: -1)
-    let cos = costheta.cast(like: x)
-    let sin = sintheta.cast(like: x)
-    let rx1 = parts[0] * cos - parts[1] * sin
-    let rx2 = parts[0] * sin + parts[1] * cos
+    let rx1 = parts[0] * costheta - parts[1] * sintheta
+    let rx2 = parts[0] * sintheta + parts[1] * costheta
     let rotated = tail == 0 ? [rx1, rx2] : [rx1, rx2, parts[2]]
     return MLTensor(concatenating: rotated, alongAxis: -1)
 }

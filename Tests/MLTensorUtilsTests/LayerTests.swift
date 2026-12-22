@@ -150,9 +150,9 @@ import TestingUtils
     @Test func float16PartialRoPEPreservesSuffix() async throws {
         let input = MLTensor(shape: [2, 3], scalars: [1, 0, 2, 1, 0, 3] as [Float16])
         let output = roPE(dims: 2)(input)
-        try #require(output.scalarType is Float16.Type)
-        let values = await output.scalars(of: Float16.self)
-        #expect(values == [1, 0, 2, Float16(cos(1.0)), Float16(sin(1.0)), 3])
+        try #require(output.scalarType is Float.Type)
+        let values = await output.scalars(of: Float.self)
+        #expect(allClose(values, [1, 0, 2, cos(Float(1)), sin(Float(1)), 3]))
     }
 
     @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, watchOS 11.0, *)
